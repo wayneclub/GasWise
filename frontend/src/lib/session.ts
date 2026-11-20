@@ -30,6 +30,9 @@ function rankOptions(prefs: Prefs): Partial<RankOptions> {
     allow_unknown_payment: prefs.allowUnknownPayment,
     unknown_payment_credit_markup: '0.20',
     prefer_top_tier: prefs.preferTopTier,
+    excluded_brands: prefs.excludedBrands,
+    preferred_brands: prefs.preferredBrands,
+    excluded_stations: prefs.excludedStations,
     opening_policy: 'require_open',
     max_results: 100,
   }

@@ -250,3 +250,30 @@ def test_price_anomaly_warning_triggered_for_deep_discount():
     selected, _, warnings = select([s1, s2, s3])
     assert any("Price anomaly detected" in w for w in warnings)
 
+
+
+def test_brand_exclusion_is_case_insensitive_and_matches_whole_words():
+    shell = quote().model_copy(update={"name": "Shell Express"})
+    other = quote(station_id="b").model_copy(update={"name": "Seashell Fuel"})
+    selected, excluded, _ = select([shell, other], excluded_brands=["sHeLl"])
+    assert excluded == 1
+    assert [item.station.id for item in selected] == ["b"]
+
+
+def test_station_exclusion_removes_every_payment_quote_in_canonical_group():
+    records = [quote(canonical_id="google_places:a"), quote("gasbuddy_web", "gb", canonical_id="google_places:a")]
+    selected, excluded, _ = select(records, excluded_stations=["google_places:a"])
+    assert selected == []
+    assert excluded == 2
+
+
+@pytest.mark.asyncio
+async def test_preferred_brand_breaks_ties_without_overriding_lower_cost():
+    shell = quote(station_id="z", price="6.00").model_copy(update={"name": "Shell"})
+    other = quote(station_id="a", price="6.00")
+    query = Search(origin=ORIGIN, preferred_brands=["Shell"], prefer_top_tier=False)
+    result = await SearchService(Prices([other, shell]), "demo").search(query)
+    assert result.results[0].station.id == "z"
+    cheaper = other.model_copy(update={"price_per_gallon": Decimal("5.00")})
+    result = await SearchService(Prices([cheaper, shell]), "demo").search(query)
+    assert result.results[0].station.id == "a"

@@ -1,3 +1,4 @@
+import { StationPreferences } from './StationPreferences'
 import { Select } from '../../components/Select'
 import { Field, Segmented, TextInput, Toggle } from '../../components/ui'
 import { useI18n } from '../../i18n'
@@ -88,6 +89,7 @@ export function PrioritySettingsSection({
           </div>
         ) : null}
       </div>
+      {advanced ? <StationPreferences prefs={prefs} update={update} /> : null}
     </SettingsSection>
   )
 }

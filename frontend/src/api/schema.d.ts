@@ -1877,6 +1877,12 @@ export interface components {
         };
         /** RankOptions */
         RankOptions: {
+            /** Excluded Brands */
+            excluded_brands?: string[];
+            /** Preferred Brands */
+            preferred_brands?: string[];
+            /** Excluded Stations */
+            excluded_stations?: string[];
             /**
              * Gallons
              * @default 10
@@ -2133,6 +2139,12 @@ export interface components {
         };
         /** Search */
         "Search-Input": {
+            /** Excluded Brands */
+            excluded_brands?: string[];
+            /** Preferred Brands */
+            preferred_brands?: string[];
+            /** Excluded Stations */
+            excluded_stations?: string[];
             /**
              * Gallons
              * @default 10
@@ -2258,6 +2270,12 @@ export interface components {
         };
         /** Search */
         "Search-Output": {
+            /** Excluded Brands */
+            excluded_brands?: string[];
+            /** Preferred Brands */
+            preferred_brands?: string[];
+            /** Excluded Stations */
+            excluded_stations?: string[];
             /**
              * Gallons
              * @default 10
@@ -2501,6 +2519,12 @@ export interface components {
         };
         /** SmartSearch */
         SmartSearch: {
+            /** Excluded Brands */
+            excluded_brands?: string[];
+            /** Preferred Brands */
+            preferred_brands?: string[];
+            /** Excluded Stations */
+            excluded_stations?: string[];
             /**
              * Gallons
              * @default 10

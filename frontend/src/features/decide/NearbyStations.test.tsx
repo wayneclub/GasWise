@@ -1,4 +1,4 @@
-import {render, screen} from '@testing-library/react'
+import {fireEvent, render, screen} from '@testing-library/react'
 import {expect, it} from 'vitest'
 import type {SmartResult} from '../../api/types'
 import {I18nProvider} from '../../i18n/I18nProvider'
@@ -21,4 +21,14 @@ it('hides unpriced discoveries after merging sources and retains a real quote fr
   expect(screen.queryByText('No source has a price')).not.toBeInTheDocument()
   expect(screen.queryByText('Price unavailable')).not.toBeInTheDocument()
   expect(screen.getByText('Priced via Waze')).toBeInTheDocument()
+})
+
+
+it('searches station names and addresses with an explicit empty state', () => {
+  const result = structuredClone(fixture) as unknown as SmartResult
+  render(<I18nProvider locale="en"><NearbyStations result={result} navApp="google" /></I18nProvider>)
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'no station has this name' } })
+  expect(screen.getByRole('status')).toHaveTextContent('No matching stations')
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } })
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
 })

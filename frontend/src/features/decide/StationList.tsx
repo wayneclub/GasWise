@@ -3,7 +3,7 @@ import { useId, useState } from 'react'
 import type { RankedStation } from '../../api/types'
 import { CopyAddress } from '../../components/CopyAddress'
 import { Select } from '../../components/Select'
-import { Button } from '../../components/ui'
+import { TextInput, Button } from '../../components/ui'
 import { useI18n } from '../../i18n'
 import { age, comparisonPrice, minutes, perGallon, usd } from '../../lib/format'
 import type { NavApp } from '../../lib/prefs'
@@ -30,6 +30,7 @@ export function StationList({ rows, navApp = 'google', tripMode = 'round_trip' }
   const id = useId()
   const [selected, setSelected] = useState<RankedStation | null>(null)
   const [open, setOpen] = useState(true)
+  const [query, setQuery] = useState('')
   const [sort, setSort] = useState<Sort>('cost')
   const [visible, setVisible] = useState(5)
   if (rows.length < 2) return null
@@ -37,7 +38,7 @@ export function StationList({ rows, navApp = 'google', tripMode = 'round_trip' }
   const lowest = minimum(entries.map(entry => entry.cost))
   const quickest = minimum(entries.map(entry => entry.time))
   const lowestPrice = minimum(entries.map(entry => entry.price))
-  const ordered = [...entries].sort((a, b) => (a[sort] ?? Infinity) - (b[sort] ?? Infinity) || a.index - b.index)
+  const ordered = entries.filter(({ row }) => `${row.station.name} ${row.station.address}`.toLowerCase().includes(query.trim().toLowerCase())).sort((a, b) => (a[sort] ?? Infinity) - (b[sort] ?? Infinity) || a.index - b.index)
   const timeLabel = t(tripMode === 'on_route' ? 'comparison.detourTime' : 'comparison.roundTrip')
   return <section aria-label={t('list.compare', { count: rows.length })} className="station-comparison min-w-0 rounded-box border border-line bg-surface">
     <h2><button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}
@@ -53,6 +54,8 @@ export function StationList({ rows, navApp = 'google', tripMode = 'round_trip' }
           { value: 'price', label: t('comparison.sortPrice'), icon: <GasPumpIcon size={19} /> },
         ]} />
       </div>
+      <label className="mx-4 mb-4 flex flex-col gap-2 text-sm sm:mx-5">{t('stations.search')}<TextInput type="search" value={query} onChange={e => { setQuery(e.target.value); setVisible(5) }} /></label>
+      {!ordered.length ? <p role="status" className="px-4 pb-4 text-sm text-muted">{t('stations.empty')}</p> : null}
       <table role="table" className="comparison-table" aria-label={t('list.compare', { count: rows.length })}>
         <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">{t('list.station')}</th><th role="columnheader" scope="col">{t('list.total')}</th><th role="columnheader" scope="col">{timeLabel}</th><th role="columnheader" scope="col">{t('list.price')}</th></tr></thead>
         <tbody role="rowgroup">

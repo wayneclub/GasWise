@@ -15,6 +15,7 @@ from gaswise.contracts.search import (
 )
 from gaswise.domain.ports import Provider, ProviderError
 from gaswise.domain.pricing.comparison import (
+    matches_brand,
     cashback_rate,
     comparable_prices,
     comparison_price,
@@ -227,22 +228,26 @@ class SearchService:
             "cheapest_overall": lambda r: (
                 cost_of(r)["actual"],
                 cost_of(r)["minutes"],
+                not matches_brand(r.station, query.preferred_brands),
                 r.price_comparison.station_key,
             ),
             "fastest_stop": lambda r: (
                 cost_of(r)["minutes"],
                 cost_of(r)["actual"],
+                not matches_brand(r.station, query.preferred_brands),
                 r.price_comparison.station_key,
             ),
             # Conservative choice under conflicting prices; observed range is not a probability interval.
             "best_value": lambda r: (
                 cost_of(r)["upper"],
                 cost_of(r)["minutes"],
+                not matches_brand(r.station, query.preferred_brands),
                 r.price_comparison.station_key,
             ),
             "on_my_route": lambda r: (
                 cost_of(r)["actual"],
                 cost_of(r)["minutes"],
+                not matches_brand(r.station, query.preferred_brands),
                 r.price_comparison.station_key,
             ),
         }

@@ -1,6 +1,16 @@
 import type { MessageKey } from './en'
 
 export const es: Record<MessageKey, string> = {
+  'stations.preferences': "Preferencias de estaciones",
+  'stations.hint': "Se excluyen las marcas y estaciones seleccionadas. Las favoritas tienen prioridad si el coste y el tiempo son iguales.",
+  'stations.brandSearch': "Buscar marcas",
+  'stations.normal': "Sin preferencia",
+  'stations.prefer': "Preferida",
+  'stations.exclude': "Excluir",
+  'stations.search': "Buscar nombre, marca o dirección",
+  'stations.scope': "Busca estaciones de la última búsqueda cercana. Márcalas para excluirlas.",
+  'stations.empty': "No hay coincidencias. Prueba otro nombre u otra zona.",
+
   'comparison.basis': 'Combustible + trayecto, tras reembolso; sin tiempo. Mínimos de esta lista.',
   'comparison.sort': 'Ordenar estaciones',
   'comparison.sortCost': 'Menor costo total',

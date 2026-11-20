@@ -142,6 +142,9 @@ def select_prices(stations: list[Station], query: Search, now: datetime):
         groups.setdefault(key, []).append(station)
     selected, excluded, warnings, unknown_hours = [], 0, [], 0
     for key, records in groups.items():
+        if key in query.excluded_stations or any(matches_brand(r, query.excluded_brands) for r in records):
+            excluded += len(records)
+            continue
         eligible, evidence = [], []
         anchor = records[0]
         # A mislocated crosswalk record is not evidence about this station's hours.
@@ -305,3 +308,13 @@ def comparable_prices(selection: Selection, now: datetime | None = None):
         else "limited"
     )
     return lower, upper, spread, agreement, quality, count
+
+
+def matches_brand(station: Station, brands: list[str]) -> bool:
+    """Match whole brand words, supporting names without licensed brand metadata."""
+    import re
+    def words(value):
+        return " ".join(re.findall(r"\w+", value.casefold()))
+    name = f" {words(station.name)} "
+    licensed = words(station.top_tier_brand or "")
+    return any(words(brand) and (words(brand) == licensed or f" {words(brand)} " in name) for brand in brands)

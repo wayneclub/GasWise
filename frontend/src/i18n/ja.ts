@@ -1,6 +1,16 @@
 import type { MessageKey } from './en'
 
 export const ja: Record<MessageKey, string> = {
+  'stations.preferences': "給油所の設定",
+  'stations.hint': "除外したブランドと店舗は推薦されません。費用と所要時間が同じ場合、優先ブランドを選びます。",
+  'stations.brandSearch': "ブランドを検索",
+  'stations.normal': "指定なし",
+  'stations.prefer': "優先",
+  'stations.exclude': "除外",
+  'stations.search': "店舗名・ブランド・住所で検索",
+  'stations.scope': "前回の周辺検索で見つかった店舗を検索。チェックして除外します。",
+  'stations.empty': "該当する店舗がありません。別の名前や地域で検索してください。",
+
   'comparison.basis': '還元後の給油＋走行燃料費。時間は含みません。最小値は今回の一覧内です。',
   'comparison.sort': '給油所の並び順',
   'comparison.sortCost': '合計費用が安い順',

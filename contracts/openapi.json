@@ -4815,6 +4815,30 @@
       },
       "RankOptions": {
         "properties": {
+          "excluded_brands": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Excluded Brands"
+          },
+          "preferred_brands": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Preferred Brands"
+          },
+          "excluded_stations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Excluded Stations"
+          },
           "gallons": {
             "anyOf": [
               {
@@ -5426,6 +5450,30 @@
       },
       "Search-Input": {
         "properties": {
+          "excluded_brands": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Excluded Brands"
+          },
+          "preferred_brands": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Preferred Brands"
+          },
+          "excluded_stations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Excluded Stations"
+          },
           "gallons": {
             "anyOf": [
               {
@@ -5733,6 +5781,30 @@
       },
       "Search-Output": {
         "properties": {
+          "excluded_brands": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Excluded Brands"
+          },
+          "preferred_brands": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Preferred Brands"
+          },
+          "excluded_stations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Excluded Stations"
+          },
           "gallons": {
             "type": "string",
             "title": "Gallons",
@@ -6298,6 +6370,30 @@
       },
       "SmartSearch": {
         "properties": {
+          "excluded_brands": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Excluded Brands"
+          },
+          "preferred_brands": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Preferred Brands"
+          },
+          "excluded_stations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Excluded Stations"
+          },
           "gallons": {
             "anyOf": [
               {

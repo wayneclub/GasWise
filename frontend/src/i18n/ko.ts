@@ -1,6 +1,16 @@
 import type { MessageKey } from './en'
 
 export const ko: Record<MessageKey, string> = {
+  'stations.preferences': "주유소 선호 설정",
+  'stations.hint': "제외한 브랜드와 주유소는 추천하지 않습니다. 비용과 시간이 같으면 선호 브랜드를 우선합니다.",
+  'stations.brandSearch': "브랜드 검색",
+  'stations.normal': "선호 없음",
+  'stations.prefer': "선호",
+  'stations.exclude': "제외",
+  'stations.search': "주유소 이름, 브랜드 또는 주소 검색",
+  'stations.scope': "최근 주변 검색 결과에서 검색합니다. 선택하면 제외됩니다.",
+  'stations.empty': "일치하는 주유소가 없습니다. 다른 이름이나 지역을 검색하세요.",
+
   'comparison.basis': '캐시백 후 주유＋주행 연료비이며 시간은 제외합니다. 최저값은 이 목록 기준입니다.',
   'comparison.sort': '주유소 정렬',
   'comparison.sortCost': '총비용 낮은 순',

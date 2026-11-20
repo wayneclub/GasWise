@@ -34,6 +34,9 @@ export interface Prefs {
   timeValuePerHour?: number
   searchRadiusMiles?: number
   creditCashbackPercent: string
+  excludedBrands: string[]
+  preferredBrands: string[]
+  excludedStations: string[]
   costco: boolean
   preference: Preference
   paymentPolicyVersion: number
@@ -59,6 +62,9 @@ export const DEFAULT_PREFS: Prefs = {
   creditCashbackPercent: '0',
   timeValuePerHour: 15,
   searchRadiusMiles: 5,
+  excludedBrands: [],
+  preferredBrands: [],
+  excludedStations: [],
   costco: false,
   preference: 'balanced',
   allowUnknownPayment: true,
@@ -100,6 +106,7 @@ export function normalizePrefs(value: unknown, restoreFuelSession = false): Pref
   return {
     ...DEFAULT_PREFS,
     ...saved,
+    ...Object.fromEntries(['excludedBrands', 'preferredBrands', 'excludedStations'].map(key => [key, Array.isArray(saved[key as keyof Prefs]) ? [...new Set((saved[key as keyof Prefs] as unknown[]).filter((v): v is string => typeof v === 'string' && v.trim().length > 0).map(v => v.trim()).slice(0, 100))] : []])),
     garage,
     vehicle: activeVehicle,
     locale: LOCALES.some((item) => item.value === saved.locale) ? saved.locale! : null,

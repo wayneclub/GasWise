@@ -1,0 +1,16 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import { expect, it, vi } from 'vitest'
+import { I18nProvider } from '../../i18n/I18nProvider'
+import { DEFAULT_PREFS, normalizePrefs } from '../../lib/prefs'
+import { StationPreferences } from './StationPreferences'
+
+it('moves a preferred brand into the excluded list without conflicting choices', () => {
+  const update = vi.fn()
+  render(<I18nProvider locale="en"><StationPreferences prefs={{ ...DEFAULT_PREFS, preferredBrands: ['Shell'] }} update={update} /></I18nProvider>)
+  fireEvent.change(screen.getByRole('combobox', { name: 'Shell' }), { target: { value: 'exclude' } })
+  expect(update).toHaveBeenCalledWith({ excludedBrands: ['Shell'], preferredBrands: [] })
+})
+
+it('restores defaults and rejects invalid saved lists', () => {
+  expect(normalizePrefs({ excludedBrands: 'Shell', preferredBrands: [null, ' Shell ', 'Shell'] })).toMatchObject({ excludedBrands: [], preferredBrands: ['Shell'], excludedStations: [] })
+})

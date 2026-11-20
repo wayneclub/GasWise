@@ -1,5 +1,15 @@
 /** Source of truth for UI copy. Other locales must provide every key (type-checked). */
 export const en = {
+  'stations.preferences': "Station preferences",
+  'stations.hint': "Excluded brands and stations are removed from recommendations. Preferred brands win when cost and travel time are equal.",
+  'stations.brandSearch': "Search brands",
+  'stations.normal': "No preference",
+  'stations.prefer': "Preferred",
+  'stations.exclude': "Exclude",
+  'stations.search': "Search station name, brand or address",
+  'stations.scope': "Search stations found in your latest nearby search. Check a station to exclude it.",
+  'stations.empty': "No matching stations. Try another name or search a different area.",
+
   'comparison.basis': 'Fuel + driving fuel, after cashback; time excluded. Best values are within this list.',
   'comparison.sort': 'Sort stations',
   'comparison.sortCost': 'Lowest total first',

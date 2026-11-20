@@ -9,6 +9,9 @@ from gaswise.contracts.vehicles import VehicleProfile
 
 
 class RankOptions(Model):
+    excluded_brands: list[str] = Field(default_factory=list, max_length=100)
+    preferred_brands: list[str] = Field(default_factory=list, max_length=100)
+    excluded_stations: list[str] = Field(default_factory=list, max_length=100)
     gallons: Decimal = Field(default=Decimal(10), gt=0, le=100)
     mpg: Decimal | None = Field(default=None, gt=0, le=200)
     fuel_cycles: list[FuelCycle] = Field(default_factory=list, max_length=30)

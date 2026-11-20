@@ -1,6 +1,16 @@
 import type { MessageKey } from './en'
 
 export const zhCN: Record<MessageKey, string> = {
+  'stations.preferences': "加油站偏好",
+  'stations.hint': "排除的品牌与站点不列入推荐；费用与车程相同时，优先选择偏好品牌。",
+  'stations.brandSearch': "搜索品牌",
+  'stations.normal': "无偏好",
+  'stations.prefer': "偏好",
+  'stations.exclude': "排除",
+  'stations.search': "搜索站名、品牌或地址",
+  'stations.scope': "搜索最近一次找到的附近站点，勾选即可排除。",
+  'stations.empty': "没有匹配的站点，请换个名称或搜索其他地区。",
+
   'comparison.basis': '加油＋行车油费，已扣返现、不含时间；最低／最快均限本次结果。',
   'comparison.sort': '加油站排序',
   'comparison.sortCost': '总花费优先',
