@@ -34,6 +34,7 @@ describe('GA4 bootstrap', () => {
       allow_google_signals: false, allow_ad_personalization_signals: false,
     }])
     assert.ok(!JSON.stringify(commands).includes('private'))
+    dom.window.dispatchEvent(new dom.window.Event('load'))
     const scripts = dom.window.document.querySelectorAll('script')
     assert.equal(scripts.length, 1)
     assert.equal(scripts[0].src, 'https://www.googletagmanager.com/gtag/js?id=G-C9VZE31GQK')

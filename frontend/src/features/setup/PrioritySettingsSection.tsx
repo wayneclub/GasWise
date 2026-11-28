@@ -1,9 +1,11 @@
-import { StationPreferences } from './StationPreferences'
+import { lazy, Suspense } from 'react'
 import { Select } from '../../components/Select'
 import { Field, Segmented, TextInput, Toggle } from '../../components/ui'
 import { useI18n } from '../../i18n'
 import type { Prefs } from '../../lib/prefs'
 import { SettingsSection } from './SettingsSection'
+
+const StationPreferences = lazy(() => import('./StationPreferences').then((m) => ({ default: m.StationPreferences })))
 
 interface PrioritySettingsSectionProps {
   prefs: Prefs
@@ -89,7 +91,7 @@ export function PrioritySettingsSection({
           </div>
         ) : null}
       </div>
-      {advanced ? <StationPreferences prefs={prefs} update={update} /> : null}
+      {advanced ? <Suspense fallback={null}><StationPreferences prefs={prefs} update={update} /></Suspense> : null}
     </SettingsSection>
   )
 }

@@ -26,8 +26,15 @@
     allow_ad_personalization_signals: false,
   });
 
-  const tag = document.createElement('script');
-  tag.async = true;
-  tag.src = 'https://www.googletagmanager.com/gtag/js?id=G-C9VZE31GQK';
-  document.head.appendChild(tag);
+  const injectTag = () => {
+    const tag = document.createElement('script');
+    tag.async = true;
+    tag.src = 'https://www.googletagmanager.com/gtag/js?id=G-C9VZE31GQK';
+    document.head.appendChild(tag);
+  };
+  if (document.readyState === 'complete') {
+    injectTag();
+  } else {
+    window.addEventListener('load', injectTag, { once: true });
+  }
 })();

@@ -21,7 +21,8 @@ const upstream = new URL(process.env.GASWISE_API_URL || 'http://127.0.0.1:8000')
 if (!['http:', 'https:'].includes(upstream.protocol) || upstream.username || upstream.password) throw new Error('Invalid GASWISE_API_URL')
 const dist = await realpath(resolve(root, 'dist'))
 const allowed = new Set(['/v1/prices/history', '/v1/locations/resolve', '/v1/smart/search', '/v1/smart/search-jobs/start', '/v1/smart/search-jobs/poll', '/v1/smart/rerank', '/v1/smart/routes', '/v1/smart/refresh-prices', '/v1/vehicles/resolve', '/v1/vehicles/vin', '/v1/vehicles/plate', '/v1/parts/fitment', '/v1/parts/search', '/v1/alerts/config', '/v1/alerts/installations', '/v1/alerts/need-state', '/v1/alerts/test', '/v1/alerts/disable', '/v1/alerts/watches', '/v1/alerts/inbox'])
-const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.ico': 'image/x-icon' }
+const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.ico': 'image/x-icon' }
+const longLivedRootAssets = new Set(['/analytics.js', '/favicon.svg', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/manifest.json', '/robots.txt', '/sitemap.xml'])
 const limits = new Map()
 const windowMs = 60000
 function json(response, status, detail) {
@@ -31,6 +32,7 @@ function json(response, status, detail) {
 const server = createServer(async (request, response) => {
   response.setHeader('X-Content-Type-Options', 'nosniff')
   response.setHeader('Referrer-Policy', 'no-referrer')
+  response.setHeader('Cross-Origin-Opener-Policy', 'same-origin')
   response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' https://static.cloudflareinsights.com https://www.googletagmanager.com; img-src 'self' data: https: https://www.googletagmanager.com https://*.google-analytics.com; style-src 'self' 'unsafe-inline'; connect-src 'self' https://cloudflareinsights.com https://www.googletagmanager.com https://*.google-analytics.com https://*.google.com; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'")
   try {
     const url = new URL(request.url || '/', 'http://localhost')
@@ -88,6 +90,8 @@ const server = createServer(async (request, response) => {
       response.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
     } else if (file.includes(`${sep}vehicles${sep}`)) {
       response.setHeader('Cache-Control', 'public, max-age=86400, stale-while-revalidate=604800')
+    } else if (longLivedRootAssets.has(pathname)) {
+      response.setHeader('Cache-Control', 'public, max-age=2592000, stale-while-revalidate=86400')
     } else {
       response.setHeader('Cache-Control', 'no-cache')
     }

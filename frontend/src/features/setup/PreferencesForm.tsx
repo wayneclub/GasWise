@@ -1,14 +1,16 @@
+import { lazy, Suspense } from 'react'
 import { useI18n } from '../../i18n'
 import type { Prefs } from '../../lib/prefs'
 import { CalculationSettingsSection } from './CalculationSettingsSection'
-import { GeneralSettingsSection } from './GeneralSettingsSection'
-import { LifeZones } from './LifeZones'
 import { OnboardingVehicleSection } from './OnboardingVehicleSection'
 import { PrioritySettingsSection } from './PrioritySettingsSection'
-import { PrivacyProfile } from './PrivacyProfile'
 import { SettingsSection } from './SettingsSection'
-import { SmartAlerts } from './SmartAlerts'
-import { TripForm } from './TripForm'
+
+const GeneralSettingsSection = lazy(() => import('./GeneralSettingsSection').then((m) => ({ default: m.GeneralSettingsSection })))
+const LifeZones = lazy(() => import('./LifeZones').then((m) => ({ default: m.LifeZones })))
+const PrivacyProfile = lazy(() => import('./PrivacyProfile').then((m) => ({ default: m.PrivacyProfile })))
+const SmartAlerts = lazy(() => import('./SmartAlerts').then((m) => ({ default: m.SmartAlerts })))
+const TripForm = lazy(() => import('./TripForm').then((m) => ({ default: m.TripForm })))
 
 export function PreferencesForm({
   prefs,
@@ -67,7 +69,9 @@ export function PreferencesForm({
 
       {/* 1. Language & Navigation */}
       {advanced ? (
-        <GeneralSettingsSection prefs={prefs} update={update} />
+        <Suspense fallback={null}>
+          <GeneralSettingsSection prefs={prefs} update={update} />
+        </Suspense>
       ) : null}
 
       {/* 2. Ranking Priority & Stations */}
@@ -76,25 +80,21 @@ export function PreferencesForm({
       {/* 3. Fuel & Calculation */}
       <CalculationSettingsSection prefs={prefs} update={update} />
 
-      {/* 4. Route & Navigation (Advanced) */}
+      {/* 4-7. Advanced sections */}
       {advanced ? (
-        <SettingsSection
-          id="section-route"
-          title={t('route.mode')}
-          description={t('route.hint')}
-        >
-          <TripForm prefs={prefs} update={update} />
-        </SettingsSection>
+        <Suspense fallback={null}>
+          <SettingsSection
+            id="section-route"
+            title={t('route.mode')}
+            description={t('route.hint')}
+          >
+            <TripForm prefs={prefs} update={update} />
+          </SettingsSection>
+          <LifeZones prefs={prefs} />
+          <SmartAlerts />
+          {replace ? <PrivacyProfile prefs={prefs} replace={replace} /> : null}
+        </Suspense>
       ) : null}
-
-      {/* 5. Life Zones (Advanced) */}
-      {advanced ? <LifeZones prefs={prefs} /> : null}
-
-      {/* 6. Smart Fuel Alerts (Advanced) */}
-      {advanced ? <SmartAlerts /> : null}
-
-      {/* 7. Privacy Profile & Backup (Advanced & replace) */}
-      {advanced && replace ? <PrivacyProfile prefs={prefs} replace={replace} /> : null}
     </div>
   )
 }

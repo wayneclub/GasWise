@@ -32,6 +32,12 @@ test('serves the built app without service credentials', async () => {
   assert.match(csp, /script-src 'self' https:\/\/static.cloudflareinsights.com https:\/\/www.googletagmanager.com;/)
   assert.match(csp, /connect-src 'self' https:\/\/cloudflareinsights.com https:\/\/www.googletagmanager.com https:\/\/\*.google-analytics.com https:\/\/\*.google.com;/)
   assert.doesNotMatch(csp, /unsafe-eval|script-src[^;]*unsafe-inline/)
+  assert.equal(result.headers.get('cross-origin-opener-policy'), 'same-origin')
+})
+test('serves static root assets like analytics.js with long-lived cache headers', async () => {
+  const result = await fetch(`${base}/analytics.js`)
+  assert.equal(result.status, 200)
+  assert.match(result.headers.get('cache-control'), /public, max-age=2592000/)
 })
 test('serves the push service worker without browser or CDN caching', async () => {
   const result = await fetch(`${base}/sw.js`)
