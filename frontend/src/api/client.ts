@@ -1,5 +1,5 @@
 import type {
-  RankOptions, LocationResult,
+  RankOptions, LocationResult, StationSearchResult, OfflineSearchPack,
   PartsRequest, PartsResult, PartsSearchRequest, PartsSearchResult, VinRequest, VinResolution, PlateRequest, PlateResolution,
   SmartResult,
   SmartSearchBody,
@@ -25,30 +25,45 @@ export class ApiError extends Error {
   }
 }
 
+let compressRequests = false
+
 async function post<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  let response: Response
+  const abort = new AbortController()
+  let timedOut = false
+  const cancel = () => abort.abort()
+  signal?.addEventListener('abort', cancel, { once: true })
+  if (signal?.aborted) abort.abort()
+  const timer = window.setTimeout(() => { timedOut = true; abort.abort() }, 65000)
   try {
-    response = await fetch(BASE + path, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal,
-    })
+    let payload: string | ArrayBuffer = JSON.stringify(body)
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    // Negotiate with the same-origin gateway first; older servers and the dev proxy use plain JSON.
+    if (compressRequests && payload.length >= 32768 && typeof CompressionStream !== 'undefined') {
+      try {
+        payload = await new Response(new Blob([payload]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer()
+        headers['Content-Encoding'] = 'gzip'
+      } catch { /* Browser compression is optional; preserve the JSON fallback. */ }
+    }
+    const response = await fetch(BASE + path, { method: 'POST', headers, body: payload, signal: abort.signal })
+    compressRequests = response.headers.get('X-GasWise-Request-Encoding') === 'gzip'
+    if (response.ok) return (await response.json()) as T
+    let code = `http_${response.status}`
+    try {
+      const payload = (await response.json()) as { detail?: unknown }
+      if (typeof payload.detail === 'string') code = payload.detail
+      else if (Array.isArray(payload.detail)) code = 'invalid_request'
+    } catch { /* Non-JSON error bodies keep the status-derived code. */ }
+    const retry = Number(response.headers.get('Retry-After'))
+    throw new ApiError(response.status, code, Number.isFinite(retry) && retry > 0 ? retry : null)
   } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') throw error
+    if (timedOut) throw new ApiError(504, 'request_timeout')
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+    if (error instanceof ApiError) throw error
     throw new ApiError(0, 'network_unavailable')
+  } finally {
+    window.clearTimeout(timer)
+    signal?.removeEventListener('abort', cancel)
   }
-  if (response.ok) return (await response.json()) as T
-  let code = `http_${response.status}`
-  try {
-    const payload = (await response.json()) as { detail?: unknown }
-    if (typeof payload.detail === 'string') code = payload.detail
-    else if (Array.isArray(payload.detail)) code = 'invalid_request'
-  } catch {
-    // Non-JSON error bodies keep the status-derived code.
-  }
-  const retry = Number(response.headers.get('Retry-After'))
-  throw new ApiError(response.status, code, Number.isFinite(retry) && retry > 0 ? retry : null)
 }
 
 export type PriceObservation = import('./schema').components['schemas']['PriceObservation']
@@ -66,6 +81,12 @@ export const api = {
   priceHistory: (body: import('./schema').components['schemas']['HistoryRequest'], signal?: AbortSignal) => post<PriceHistory>('/v1/prices/history', body, signal),
   resolveLocation: (text: string, locale?: string, signal?: AbortSignal) => post<LocationResult>('/v1/locations/resolve', { text, locale }, signal),
   partsSearch: (body: PartsSearchRequest, signal?: AbortSignal) => post<PartsSearchResult>('/v1/parts/search', body, signal),
+  offlinePack: (snapshot: SmartSnapshot, signature: string, signal?: AbortSignal) =>
+    post<OfflineSearchPack>('/v1/smart/offline-pack', { snapshot, signature }, signal),
+  searchStations: (snapshot: SmartSnapshot, signature: string, text: string, signal?: AbortSignal) =>
+    post<StationSearchResult>('/v1/smart/stations/search', { snapshot, signature, text }, signal),
+  addStation: (snapshot: SmartSnapshot, signature: string, text: string, placeId: string, signal?: AbortSignal) =>
+    post<SmartResult>('/v1/smart/stations/add', { snapshot, signature, text, place_id: placeId }, signal),
   routes: (snapshot: SmartSnapshot, signature: string, signal?: AbortSignal, routeLimit = 3) => post<SmartResult>('/v1/smart/routes', { snapshot, signature, route_limit: routeLimit }, signal),
   parts: (body: PartsRequest, signal?: AbortSignal) => post<PartsResult>('/v1/parts/fitment', body, signal),
   resolveVin: (body: VinRequest, signal?: AbortSignal) => post<VinResolution>('/v1/vehicles/vin', body, signal),

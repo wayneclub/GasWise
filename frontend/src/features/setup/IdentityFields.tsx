@@ -1,7 +1,7 @@
 import { Field, Segmented, TextInput } from '../../components/ui'
 import { Select } from '../../components/Select'
 import { useI18n } from '../../i18n'
-import type { VehicleIdentity } from '../../lib/vehicleIdentity'
+import type { VehicleIdentity } from '../../lib/identityTypes'
 
 import { US_STATES, emptyIdentity } from '../../lib/identity'
 export function IdentityFields({ identity, onChange, showMode = true }: {

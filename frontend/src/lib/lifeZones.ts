@@ -1,4 +1,4 @@
-import type { Origin } from './session'
+import type { Origin } from './geoTypes'
 import type { Station } from '../api/types'
 import { alertCredential, alertWatchKey, isAlertWatched, updateAlertWatch } from './smartAlerts'
 

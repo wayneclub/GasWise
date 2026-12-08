@@ -84,3 +84,13 @@ GasBuddy, Waze and Maps when available. It reports the actual sample size and
 precision, without assigning payment types or making upstream calls.
 
 `smoke/check_payment_history.py` runs inside the deployed backend: PostgreSQL history read/write, station spread estimate, repeat ranking and missing-history fallback. It uses a rollback-only transaction and makes zero provider requests.
+
+## Frontend weak-network diagnostics
+
+With a local **production build** running against a demo/fixture backend, run from `backend/`:
+
+```sh
+uv run python ../scripts/diagnostics/frontend_network.py --url http://127.0.0.1:4173 --offline --output ../artifacts/frontend-network.json
+```
+
+This uses disposable Chrome state, a synthetic LA location and English preferences; it throttles download/upload to 750/250 kbps with 400 ms latency, records transfer counts/bytes, asserts that unvisited pages do not download, and optionally checks offline reload and API-cache isolation. It requires installed Google Chrome and the backend Playwright development dependency. It performs the app's normal searches, so point it at a fixture backend for reproducible timing and to avoid live provider calls. `--max-ready-seconds` adds an optional local test budget. See `docs/weak-network-performance.md` for the measurements and their limits.

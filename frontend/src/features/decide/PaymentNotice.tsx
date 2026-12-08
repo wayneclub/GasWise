@@ -1,5 +1,5 @@
 import { useI18n } from '../../i18n'
-import type { StationSummary } from './StationDetails'
+import type { StationSummary } from './stationTypes'
 
 /** Raw payment terms stay separate from a same-grade price-match inference. */
 export function PaymentNotice({ station }: { station: StationSummary }) {

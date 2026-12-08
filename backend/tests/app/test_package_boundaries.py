@@ -48,3 +48,36 @@ def test_project_module_imports_resolve_after_relocation():
                 if module.startswith("gaswise.") and importlib.util.find_spec(module) is None:
                     missing.append(f"{path.relative_to(PACKAGE)}:{node.lineno}: {module}")
     assert not missing, "Missing project imports:\n" + "\n".join(missing)
+
+
+def test_all_backend_imports_are_acyclic_and_independent_of_frontend():
+    modules = {'.'.join(path.relative_to(PACKAGE.parent).with_suffix('').parts).removesuffix('.__init__'): path
+               for path in PACKAGE.rglob('*.py')}
+    graph = {module: set() for module in modules}
+    for module, path in modules.items():
+        for node in ast.walk(ast.parse(path.read_text())):
+            targets = []
+            if isinstance(node, ast.Import):
+                targets = [item.name for item in node.names]
+            elif isinstance(node, ast.ImportFrom):
+                target = node.module or ''
+                if node.level:
+                    package = module if path.name == '__init__.py' else module.rsplit('.', 1)[0]
+                    parts = package.split('.')
+                    target = '.'.join(parts[:len(parts) - node.level + 1] + ([target] if target else []))
+                targets = [target, *(target + '.' + item.name for item in node.names)]
+            assert not any(target == 'frontend' or target.startswith('frontend.') for target in targets)
+            graph[module].update(target for target in targets if target in modules)
+    active, done = set(), set()
+
+    def visit(module, path):
+        assert module not in active, 'Circular backend import: ' + ' -> '.join([*path, module])
+        if module in done:
+            return
+        active.add(module)
+        for target in graph[module]:
+            visit(target, [*path, module])
+        active.remove(module)
+        done.add(module)
+    for module in graph:
+        visit(module, [])

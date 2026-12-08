@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import AwareDatetime, Field, computed_field
+from pydantic import AwareDatetime, Field, computed_field, field_validator
 
 from gaswise.contracts.common import Model, Point, Route, SourceStatus, Station
 from gaswise.contracts.search import RankOptions as RankOptions
@@ -87,12 +87,15 @@ class SmartResult(Model):
             closed_reason,
             distance_meters,
             ineligible,
+            matches_brand,
             select_prices,
         )
         query = self.snapshot.query
         now = self.ranking.generated_at if self.ranking else self.snapshot.collected_at
         groups = {}
-        for station in self.snapshot.stations:
+        original_indices = {}
+        for index, station in enumerate(self.snapshot.stations):
+            original_indices.setdefault((station.source, station.id, station.payment_type, station.price_per_gallon), index)
             groups.setdefault(station.canonical_id or f"{station.source}:{station.id}", []).append(station)
         selections, _, _ = select_prices(self.snapshot.stations, query, now)
         eligible = {s.key for s in selections}
@@ -106,8 +109,10 @@ class SmartResult(Model):
                 0 if r.payment_type in allowed else 1 if r.payment_type == "unknown" else 2,
                 -(r.price_updated_at.timestamp() if r.price_updated_at else 0),
             ))
-            quote_indices[key] = next(i for i, r in enumerate(self.snapshot.stations) if r.source == representative.source and r.id == representative.id and r.payment_type == representative.payment_type and r.price_per_gallon == representative.price_per_gallon)
-            if key in routed:
+            quote_indices[key] = original_indices[(representative.source, representative.id, representative.payment_type, representative.price_per_gallon)]
+            if key in query.excluded_stations or any(matches_brand(record, query.excluded_brands) for record in records):
+                statuses[key] = "user_excluded"
+            elif key in routed:
                 statuses[key] = "routed"
             elif key in eligible:
                 statuses[key] = "estimated_route" if self.snapshot.estimate_unrouted_routes and self.snapshot.baseline is not None else "route_not_calculated"
@@ -156,3 +161,30 @@ SmartResult.model_rebuild()
 ProgressiveSearchState.model_rebuild()
 SmartRerank.model_rebuild()
 SmartRouteRequest.model_rebuild()
+
+
+class SmartStationSearch(Model):
+    snapshot: SmartSnapshot
+    signature: str = Field(min_length=64, max_length=64)
+    text: str = Field(min_length=2, max_length=200)
+
+    @field_validator("text")
+    @classmethod
+    def clean_text(cls, value):
+        value = value.strip()
+        if len(value) < 2:
+            raise ValueError("station search requires at least two characters")
+        return value
+
+
+class SmartStationAdd(SmartStationSearch):
+    place_id: str = Field(min_length=1, max_length=300)
+
+
+class StationSearchResult(Model):
+    candidates: list[MapsWebStation] = Field(default_factory=list, max_length=5)
+
+
+class SmartOfflineRequest(Model):
+    snapshot: SmartSnapshot
+    signature: str = Field(min_length=64, max_length=64)

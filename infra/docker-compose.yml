@@ -23,8 +23,6 @@ services:
       GASWISE_API_TOKEN: ${GASWISE_API_TOKEN:?Set the private service token}
       GASWISE_API_URL: http://gaswise-backend:8000
     networks: [app, npm_network]
-    depends_on:
-      backend: {condition: service_healthy}
     read_only: true
     tmpfs: [/tmp]
     restart: unless-stopped

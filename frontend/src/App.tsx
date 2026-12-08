@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { AsyncPanel } from './components/AsyncPanel'
+import { lazy, useEffect } from 'react'
 import { Setup } from './features/setup/Setup'
 import { useBrowserLocale } from './i18n'
 import { I18nProvider } from './i18n/I18nProvider'
@@ -16,9 +17,9 @@ export default function App() {
   return <I18nProvider locale={prefs.locale ?? browserLocale}>
     <VehicleIdentityContext.Provider value={identityState}>
       {prefs.onboarded ? (
-        <Suspense fallback={<div role="status" className="p-6 text-center text-muted">GasWise</div>}>
+        <AsyncPanel>
           <ServiceTabs prefs={prefs} update={update} replace={replace} />
-        </Suspense>
+        </AsyncPanel>
       ) : (
         <Setup prefs={prefs} update={update} />
       )}

@@ -1,3 +1,4 @@
+import { NamedStationSearch } from './NamedStationSearch'
 import { CaretDownIcon, GasPumpIcon } from '@phosphor-icons/react'
 import { SourcePill } from './SourcePill'
 import { SharedCacheStatus } from './SharedCacheStatus'
@@ -94,7 +95,7 @@ export function Decide({
 
   return (
     <div className="mx-auto w-full max-w-md px-4 pb-12 sm:max-w-2xl sm:px-6 lg:max-w-5xl">
-      {!session.origin ? <div className="experience-intro pt-7 pb-2">
+      {!session.origin && !session.offline ? <div className="experience-intro pt-7 pb-2">
         <span className="mb-3 grid size-12 place-items-center rounded-2xl bg-accent-soft text-accent"><GasPumpIcon size={26} weight="duotone" /></span>
         <h1 className="text-3xl font-semibold tracking-tight">{t('experience.locationTitle')}</h1>
       </div> : null}
@@ -120,11 +121,17 @@ export function Decide({
         }
         onRefresh={() => void session.refresh()}
       >
-        {locationOpen || !session.origin ? <>
+        {!session.offline && (locationOpen || !session.origin) ? <>
           {error?.kind === 'location' && !['prompt', 'permission_pending'].includes(error.code) ? <div role="status" className="mb-3"><h3 className="text-sm font-semibold">{t(`error.${messageId(error)}.title` as MessageKey)}</h3><p className="mt-1 text-sm text-muted">{t(`error.${messageId(error)}.body` as MessageKey)}</p></div> : null}
           <LocationSearch onChoose={(location, label) => { setLocationOpen(false); void start({ override: location, label }) }} />
         </> : null}
       </SearchContext>
+
+      <NamedStationSearch
+        key={JSON.stringify([session.origin, effectiveFuel(prefs), prefs.tripMode, prefs.destination])}
+        result={result} offline={session.offline} disabled={!result || session.reranking || session.expired || phase !== 'ready'}
+        onAdd={session.addStation}
+      />
 
       {arbitrage && arbitrage.isBeneficial ? (
         <div className="mb-4 rounded-control border border-accent/40 bg-accent-soft/30 p-3.5 flex items-start gap-3 text-sm">
@@ -174,6 +181,7 @@ export function Decide({
             </div>
           </section>
 
+          {session.offline && result ? <p role="status" className="rounded-control bg-caution-soft px-4 py-3 text-sm text-caution">{t('cache.offline')}</p> : null}
           {session.expired ? (
             <div className="flex items-center justify-between gap-3 rounded-control bg-caution-soft px-4 py-3 text-[14px] text-caution">
               <span>{t('decide.expired')}</span>
@@ -194,7 +202,7 @@ export function Decide({
             <PickSkeleton label={phase === 'searching' ? t('decide.searching') : t('decide.locating')} />
           ) : phase === 'error' && error?.kind === 'location' ? (
             null
-          ) : phase === 'error' && error && !result ? (
+          ) : phase === 'error' && error && !result && !session.offline ? (
             <ErrorState
               key={error.at}
               error={error}
@@ -225,7 +233,7 @@ export function Decide({
             <Leaderboards result={result} primary={primary} onStrategyChange={strategy=>update({preference:strategy==='cheapest_overall'?'money':strategy==='fastest_stop'?'time':'balanced'})} navApp={prefs.navApp} tripMode={prefs.tripMode} />
             </div>
             <div className="min-w-0 lg:col-span-2">
-            <StationList rows={rows} navApp={prefs.navApp} tripMode={prefs.tripMode} />
+            <StationList key={(result.snapshot.query.comparison_station_ids ?? []).join('|')} comparisonIds={result.snapshot.query.comparison_station_ids} orderings={result.ranking?.comparison_orderings} rows={rows} navApp={prefs.navApp} tripMode={prefs.tripMode} />
             </div>
             <div className="flex min-w-0 flex-col gap-4 lg:col-span-2">
             <NearbyStations prefs={prefs} allowUnknownPayment={prefs.allowUnknownPayment} onUnknownPayment={(value) => update({ allowUnknownPayment: value })} result={result} navApp={prefs.navApp} onExpandRoutes={() => void session.expandRoutes()} />

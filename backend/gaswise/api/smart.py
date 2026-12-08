@@ -3,14 +3,19 @@ from fastapi import APIRouter, Depends, HTTPException
 from gaswise.api.dependencies import authorize, get_operations, get_services
 from gaswise.api.operations import OperationRunner
 from gaswise.app.runtime import Services
+from gaswise.contracts.offline import OfflineSearchPack
 from gaswise.contracts.smart import (
     ProgressiveSearchPoll,
     ProgressiveSearchState,
+    SmartOfflineRequest,
     SmartPriceRefresh,
     SmartRerank,
     SmartResult,
     SmartRouteRequest,
     SmartSearch,
+    SmartStationAdd,
+    SmartStationSearch,
+    StationSearchResult,
 )
 from gaswise.domain.ports import (
     InvalidSnapshotSignatureError,
@@ -34,7 +39,7 @@ async def smart_search_job_start(query: SmartSearch, *, services: Services = Dep
 
 @router.post("/v1/smart/search-jobs/poll", response_model=ProgressiveSearchState, dependencies=[Depends(authorize)])
 async def smart_search_job_poll(query: ProgressiveSearchPoll, *, services: Services = Depends(get_services)):
-    state = await services.smart.poll_progressive_search(query.job_id)
+    state = await services.smart.poll_progressive_search(query.job_id, query.after_revision)
     if state is None:
         raise HTTPException(404, "progressive_search_job_not_found")
     return state
@@ -90,3 +95,29 @@ async def smart_refresh_prices(
     except ProviderError as error:
         raise HTTPException(409, str(error)) from None
     return await operations.run(lambda: services.smart.refresh_prices(query))
+
+
+async def verified_station_operation(query, services, operations, operation):
+    try:
+        services.smart.verify(query.snapshot, query.signature)
+    except (InvalidSnapshotSignatureError, SnapshotExpiredError) as error:
+        raise HTTPException(409, str(error)) from None
+    return await operations.run(lambda: operation(query))
+
+
+@router.post("/v1/smart/stations/search", response_model=StationSearchResult, dependencies=[Depends(authorize)])
+async def station_search(query: SmartStationSearch, *, services: Services = Depends(get_services),
+                         operations: OperationRunner = Depends(get_operations)):
+    return await verified_station_operation(query, services, operations, services.smart.search_stations)
+
+
+@router.post("/v1/smart/stations/add", response_model=SmartResult, dependencies=[Depends(authorize)])
+async def station_add(query: SmartStationAdd, *, services: Services = Depends(get_services),
+                      operations: OperationRunner = Depends(get_operations)):
+    return await verified_station_operation(query, services, operations, services.smart.add_station)
+
+
+@router.post("/v1/smart/offline-pack", response_model=OfflineSearchPack, dependencies=[Depends(authorize)])
+async def offline_pack(query: SmartOfflineRequest, *, services: Services = Depends(get_services),
+                       operations: OperationRunner = Depends(get_operations)):
+    return await verified_station_operation(query, services, operations, services.smart.offline_pack)

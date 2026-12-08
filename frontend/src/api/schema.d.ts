@@ -650,6 +650,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/smart/stations/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Station Search */
+        post: operations["station_search_v1_smart_stations_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/smart/stations/add": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Station Add */
+        post: operations["station_add_v1_smart_stations_add_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/smart/offline-pack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Offline Pack */
+        post: operations["offline_pack_v1_smart_offline_pack_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/recommendations": {
         parameters: {
             query?: never;
@@ -1389,6 +1440,11 @@ export interface components {
              */
             max_results: number;
             /**
+             * Restrict Radius
+             * @default true
+             */
+            restrict_radius: boolean;
+            /**
              * Search Text
              * @default gas stations
              */
@@ -1454,6 +1510,88 @@ export interface components {
              * @default 48
              */
             ttl_hours: number;
+        };
+        /** OfflineSearchPack */
+        OfflineSearchPack: {
+            /**
+             * Version
+             * @default 1
+             * @constant
+             */
+            version: 1;
+            /**
+             * Generated At
+             * Format: date-time
+             */
+            generated_at: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Context Id */
+            context_id: string;
+            /**
+             * Fuel Type
+             * @enum {string}
+             */
+            fuel_type: "regular" | "midgrade" | "premium" | "diesel";
+            /** Gallons */
+            gallons: string;
+            /**
+             * Payment Type
+             * @enum {string}
+             */
+            payment_type: "cash" | "credit" | "cash_or_credit";
+            /**
+             * Trip Mode
+             * @enum {string}
+             */
+            trip_mode: "round_trip" | "on_route";
+            /**
+             * Strategy
+             * @enum {string}
+             */
+            strategy: "cheapest_overall" | "fastest_stop" | "best_value" | "on_my_route";
+            /** Reference Station Name */
+            reference_station_name?: string | null;
+            /** Stations */
+            stations: components["schemas"]["OfflineStation"][];
+            /** Index */
+            index: {
+                [key: string]: string[];
+            };
+        };
+        /** OfflineStation */
+        OfflineStation: {
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Address */
+            address?: string | null;
+            location: components["schemas"]["Point"];
+            /** Price Per Gallon */
+            price_per_gallon?: string | null;
+            /** Price Updated At */
+            price_updated_at?: string | null;
+            /** Payment Type */
+            payment_type?: ("cash" | "credit" | "unknown") | null;
+            /** Membership Required */
+            membership_required?: string | null;
+            /** Total Cost */
+            total_cost?: string | null;
+            /** Extra Travel Minutes */
+            extra_travel_minutes?: string | null;
+            /** Additional Cost Vs Cheapest */
+            additional_cost_vs_cheapest?: string | null;
+            /** Status */
+            status: string;
+            /**
+             * Estimated Route
+             * @default false
+             */
+            estimated_route: boolean;
         };
         /** PartCandidate */
         PartCandidate: {
@@ -2243,6 +2381,8 @@ export interface components {
              * @enum {string}
              */
             opening_policy: "exclude_closed" | "require_open" | "ignore";
+            /** Comparison Station Ids */
+            comparison_station_ids?: string[];
             origin: components["schemas"]["Point"];
             destination?: components["schemas"]["Point"] | null;
             /**
@@ -2374,6 +2514,8 @@ export interface components {
              * @enum {string}
              */
             opening_policy: "exclude_closed" | "require_open" | "ignore";
+            /** Comparison Station Ids */
+            comparison_station_ids?: string[];
             origin: components["schemas"]["Point"];
             destination?: components["schemas"]["Point"] | null;
             /**
@@ -2469,7 +2611,17 @@ export interface components {
             leaderboards?: {
                 [key: string]: components["schemas"]["RankedStation"][];
             };
+            /** Comparison Orderings */
+            comparison_orderings?: {
+                [key: string]: string[];
+            };
             vehicle?: components["schemas"]["VehicleProfile-Output"] | null;
+        };
+        /** SmartOfflineRequest */
+        SmartOfflineRequest: {
+            snapshot: components["schemas"]["SmartSnapshot-Input"];
+            /** Signature */
+            signature: string;
         };
         /** SmartPriceRefresh */
         SmartPriceRefresh: {
@@ -2623,6 +2775,8 @@ export interface components {
              * @enum {string}
              */
             opening_policy: "exclude_closed" | "require_open" | "ignore";
+            /** Comparison Station Ids */
+            comparison_station_ids?: string[];
             origin: components["schemas"]["Point"];
             destination?: components["schemas"]["Point"] | null;
             /**
@@ -2789,6 +2943,24 @@ export interface components {
             vehicle?: components["schemas"]["VehicleProfile-Output"] | null;
             /** Regional Averages */
             regional_averages?: components["schemas"]["RegionalBenchmark-Output"][];
+        };
+        /** SmartStationAdd */
+        SmartStationAdd: {
+            snapshot: components["schemas"]["SmartSnapshot-Input"];
+            /** Signature */
+            signature: string;
+            /** Text */
+            text: string;
+            /** Place Id */
+            place_id: string;
+        };
+        /** SmartStationSearch */
+        SmartStationSearch: {
+            snapshot: components["schemas"]["SmartSnapshot-Input"];
+            /** Signature */
+            signature: string;
+            /** Text */
+            text: string;
         };
         /** SnapshotRoute */
         SnapshotRoute: {
@@ -3024,6 +3196,11 @@ export interface components {
              * @description Matched TOP TIER licensed brand (brand-level license).
              */
             top_tier_brand?: string | null;
+        };
+        /** StationSearchResult */
+        StationSearchResult: {
+            /** Candidates */
+            candidates?: components["schemas"]["MapsWebStation"][];
         };
         /** StrategyRecommendation */
         StrategyRecommendation: {
@@ -4673,6 +4850,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SmartResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    station_search_v1_smart_stations_search_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SmartStationSearch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StationSearchResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    station_add_v1_smart_stations_add_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SmartStationAdd"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SmartResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    offline_pack_v1_smart_offline_pack_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SmartOfflineRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfflineSearchPack"];
                 };
             };
             /** @description Validation Error */

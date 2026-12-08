@@ -1,13 +1,12 @@
+import { constrainedConnection } from './network'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, api } from '../api/client'
 import type { RankOptions, SmartResult, SmartSearchBody } from '../api/types'
 import { effectiveFuel, type Prefs } from './prefs'
 import { clearFuelSession, loadFuelSession, saveFuelSession } from './fuelSessionStorage'
 
-export interface Origin {
-  lat: number
-  lng: number
-}
+import type { Origin } from './geoTypes'
+export type { Origin } from './geoTypes'
 
 export type Phase = 'idle' | 'locating' | 'searching' | 'ready' | 'error'
 
@@ -77,16 +76,32 @@ async function progressiveSearch(
   if ('snapshot' in (started as unknown as object)) return started as unknown as SmartResult
   let state = started
   let revision = 0
+  let latest: SmartResult | null = null
+  let delay = 500
+  const deadline = Date.now() + 120000
   while (!signal.aborted) {
     if (state.result && state.revision > revision) {
       revision = state.revision
+      latest = state.result
+      delay = 500
       onRevision(state.result)
     }
-    if (state.status === 'complete' && state.result) return state.result
+    if (state.status === 'complete' && (state.result || latest)) return (state.result ?? latest)!
+    if (Date.now() >= deadline) {
+      if (latest) return latest
+      throw new ApiError(504, 'search_timeout')
+    }
     if (state.status === 'failed') throw new ApiError(503, state.error ?? 'progressive_search_failed')
-    await new Promise((resolve) => window.setTimeout(resolve, 500))
+    await new Promise((resolve) => window.setTimeout(resolve, delay))
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
-    state = await api.pollSearchJob(state.job_id, revision, signal)
+    try {
+      state = await api.pollSearchJob(state.job_id, revision, signal)
+    } catch (error) {
+      if (signal.aborted) throw error
+      if (latest) return latest
+      throw error
+    }
+    if (state.revision <= revision) delay = Math.min(5000, delay * 2)
   }
   throw new DOMException('Aborted', 'AbortError')
 }
@@ -145,6 +160,7 @@ export function useFuelSession(prefs: Prefs, active = true) {
   const [origin, setOrigin] = useState<Origin | null>(restored?.origin ?? null)
   const [reranking, setReranking] = useState(false)
   const [expired, setExpired] = useState(() => !!restored && Date.parse(restored.result.snapshot.expires_at) <= Date.now())
+  const [offline, setOffline] = useState(navigator.onLine === false)
   const [refreshing, setRefreshing] = useState(false)
   const [completing, setCompleting] = useState(false)
   const lastTrackedOrigin = useRef<Origin | null>(restored?.origin ?? null)
@@ -229,6 +245,8 @@ export function useFuelSession(prefs: Prefs, active = true) {
       retryDelay.current = 120000
       setPhase('ready')
       const enhance = async () => {
+        // Optional enrichment transfers another full snapshot. Keep it user-initiated on slow/data-saving links.
+        if (constrainedConnection()) return
         let latest = next
         const coldOnePageSearch = !canRefreshPrices && next.snapshot.acquisition_options?.gasbuddy_page_limit === 1
         if (coldOnePageSearch) {
@@ -273,6 +291,11 @@ export function useFuelSession(prefs: Prefs, active = true) {
     async (options: { override?: Origin; label?: string; userInitiated?: boolean } = {}) => {
       const request = ++locationRequest.current
       const { override, userInitiated = false } = options
+      if (navigator.onLine === false) {
+        setError({ kind: 'api', code: 'network_unavailable', at: Date.now() })
+        setPhase(resultRef.current ? 'ready' : 'error')
+        return
+      }
       if (override) {
         setOriginKind('manual')
         setOriginLabel(options.label ?? null)
@@ -317,6 +340,32 @@ export function useFuelSession(prefs: Prefs, active = true) {
   )
 
   const refresh = useCallback(() => (origin ? search(origin, true) : start({ userInitiated: true })), [origin, search, start])
+
+  const addStation = useCallback(async (text: string, placeId: string) => {
+    const held = resultRef.current
+    if (!held) throw new ApiError(409, 'snapshot_expired')
+    controller.current?.abort()
+    rerankController.current?.abort()
+    const abort = new AbortController()
+    controller.current = abort
+    setReranking(false)
+    setCompleting(false)
+    setRefreshing(true)
+    try {
+      const next = await api.addStation(held.snapshot, held.signature, text, placeId, abort.signal)
+      if (abort.signal.aborted) throw new DOMException('Aborted', 'AbortError')
+      resultRef.current = next
+      setResult(next)
+      setExpired(false)
+      setError(null)
+      setPhase('ready')
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 409) setExpired(true)
+      throw caught
+    } finally {
+      if (!abort.signal.aborted) setRefreshing(false)
+    }
+  }, [])
 
   const expandRoutes = useCallback(async () => {
     if (!result) return
@@ -383,19 +432,29 @@ export function useFuelSession(prefs: Prefs, active = true) {
   }, [result])
 
   useEffect(() => {
+    const changed = () => {
+      setOffline(navigator.onLine === false)
+      if (navigator.onLine !== false) needsRecoveryCheck.current = true
+    }
+    window.addEventListener('online', changed)
+    window.addEventListener('offline', changed)
+    return () => { window.removeEventListener('online', changed); window.removeEventListener('offline', changed) }
+  }, [])
+
+  useEffect(() => {
     if (!active || !origin || !result || phase !== 'ready') return
     const check = () => {
       if (document.visibilityState !== 'visible' || navigator.onLine === false || refreshing || reranking) return
-      if (needsRecoveryCheck.current || Date.now() - lastCheck.current >= retryDelay.current) {
+      if (needsRecoveryCheck.current || Date.now() - lastCheck.current >= Math.max(retryDelay.current, constrainedConnection() ? 300000 : 120000)) {
         needsRecoveryCheck.current = false
         void search(origin, false, true)
       }
     }
     check()
-    const timer = window.setInterval(check, 120000)
+    const timer = window.setInterval(check, 60000)
     document.addEventListener('visibilitychange', check)
     return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', check) }
-  }, [active, origin, result, phase, refreshing, reranking, search])
+  }, [active, origin, result, phase, refreshing, reranking, search, offline])
 
   // Dynamic movement tracking: when moving with device GPS, recalculate routes & ranks in background
   useEffect(() => {
@@ -422,7 +481,7 @@ export function useFuelSession(prefs: Prefs, active = true) {
           const base = lastTrackedOrigin.current ?? origin
           const distance = haversineDistanceMeters(base, newOrigin)
           // 400m movement threshold (~0.25 mi) avoids jitter while capturing meaningful route change
-          if (distance >= 400 && document.visibilityState === 'visible' && !refreshing && !reranking) {
+          if (distance >= 400 && Date.now() - lastCheck.current >= (constrainedConnection() ? 120000 : 30000) && document.visibilityState === 'visible' && !refreshing && !reranking) {
             lastTrackedOrigin.current = newOrigin
             setOrigin(newOrigin)
             void search(newOrigin, false, true)
@@ -450,5 +509,5 @@ export function useFuelSession(prefs: Prefs, active = true) {
     rerankController.current?.abort()
   }, [])
 
-  return { phase, error, result, origin, originKind, originLabel, locationPermission, reranking, refreshing, completing, expired, start, refresh, expandRoutes }
+  return { phase, error, result, origin, originKind, originLabel, locationPermission, reranking, refreshing, completing, expired, offline, start, refresh, expandRoutes, addStation }
 }

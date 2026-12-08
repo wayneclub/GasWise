@@ -354,7 +354,7 @@ class MapsWebProvider:
                     continue
                 point = Point(lat=row[9][2], lng=row[9][3])
                 meters = distance(query.origin, point)
-                if meters > query.radius_meters:
+                if query.restrict_radius and meters > query.radius_meters:
                     continue
                 seen.add(place_id)
                 address = ", ".join(row[2]) if isinstance(row[2], list) else None

@@ -1,6 +1,38 @@
 import type { MessageKey } from './en'
 
 export const ko: Record<MessageKey, string> = {
+  'coverage.user_excluded': "주유소 설정에서 제외됨",
+  'offline.download': "오프라인 검색 저장",
+  'offline.saving': "저장 중…",
+  'offline.saved': "검색 데이터를 24시간 동안 저장했습니다.",
+  'offline.clear': "오프라인 데이터 삭제",
+  'offline.unavailable': "연결된 상태에서 지역 데이터를 먼저 내려받으세요.",
+  'offline.context': "저장 데이터: {fuel} · {gallons} gal · {payment}. 비용과 순서는 저장 당시 출발지와 설정을 사용하며 가격과 교통 정보는 실시간이 아닙니다.",
+  'offline.difference': "{name} 대비 총비용 {amount} 추가.",
+  'offline.empty': "저장된 지역에 일치하는 주유소가 없습니다. 다른 지역은 연결 후 검색하세요.",
+  'offline.failed': "데이터를 저장하지 못했습니다. 다시 시도하세요.",
+
+  'ui.loading': "불러오는 중…",
+  'network.panelFailed': "이 영역을 불러오지 못했습니다. 다른 탭을 사용하거나 새로 고침 후 다시 시도하세요.",
+
+  'cache.offline': "오프라인 상태입니다. 이전에 불러온 정보를 표시하며 가격과 교통 정보는 갱신되지 않았습니다。",
+  'stationSearch.title': "주유소 검색",
+  'stationSearch.hint': "순위에 없는 주유소도 이름이나 주소로 검색해 추가할 수 있습니다. 현재 출발지와 주유 설정으로 비교합니다.",
+  'stationSearch.placeholder': "예: west covina costco gas station",
+  'stationSearch.search': "검색",
+  'stationSearch.searching': "검색 중…",
+  'stationSearch.add': "비교에 추가",
+  'stationSearch.adding': "추가 중…",
+  'stationSearch.added': "비교에 추가됨",
+  'stationSearch.addedHint': "동일한 출발지와 주유 설정으로 아래 비교에 추가했습니다.",
+  'stationSearch.empty': "주유소를 찾지 못했습니다. 도시, 브랜드 또는 주소로 검색하세요.",
+  'stationSearch.error': "주유소 정보를 불러오지 못했습니다. 현재 비교 결과는 유지됩니다. 다시 시도하세요.",
+  'stationSearch.expired': "주변 가격을 새로 고친 후 다시 검색하세요.",
+  'stationSearch.limit': "주변 검색마다 최대 5곳을 추가할 수 있습니다. 지역을 다시 검색하면 초기화됩니다.",
+  'stationSearch.selectionExpired': "이 결과를 사용할 수 없습니다. 다시 검색하세요.",
+  'stationSearch.needLocation': "이동 비용을 비교하려면 출발지를 먼저 선택하세요.",
+  'stationSearch.total': "총비용 {cost} · 운전 {time}",
+
   'stations.preferences': "주유소 선호 설정",
   'stations.hint': "제외한 브랜드와 주유소는 추천하지 않습니다. 비용과 시간이 같으면 선호 브랜드를 우선합니다.",
   'stations.brandSearch': "브랜드 검색",

@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { api } from '../../api/client'
 import { Button, TextInput } from '../../components/ui'
 import { useI18n } from '../../i18n'
-import type { Origin } from '../../lib/session'
+import type { Origin } from '../../lib/geoTypes'
 import { loadLifeZones, type LifeZone } from '../../lib/lifeZones'
 
 export interface RecentLocation {

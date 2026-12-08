@@ -107,11 +107,17 @@ export function MultiStationPriceChart({
         // Calculate macro trend analysis
         const analyses = results.map((r) => r.analysis).filter(Boolean) as HistoryAnalysis[]
         if (analyses.length > 0 && onTrendAnalysis) {
-          const fallingCount = analyses.filter((a) => a.trend === 'falling').length
-          const risingCount = analyses.filter((a) => a.trend === 'rising').length
-          const avgDelta = analyses.reduce((acc, a) => acc + (a.delta ?? 0), 0) / analyses.length
-          const anyHikeRisk = analyses.some((a) => a.pre_weekend_hike_risk)
-          const anyCycleLow = analyses.some((a) => a.cycle_low)
+          const fallingCount = analyses.filter((a) => a.weekend_cycle.trend === 'falling').length
+          const risingCount = analyses.filter((a) => a.weekend_cycle.trend === 'rising').length
+          const deltas = results.filter(result => result.analysis).map(result => result.observations
+            .map(point => ({ time: parseTimestamp(point), price: Number(point.price) }))
+            .filter(point => Number.isFinite(point.time) && Number.isFinite(point.price) && point.price > 0)
+            .sort((a, b) => a.time - b.time))
+            .filter(points => points.length >= 2)
+            .map(points => points[points.length - 1].price - points[0].price)
+          const avgDelta = deltas.length ? deltas.reduce((sum, delta) => sum + delta, 0) / deltas.length : 0
+          const anyHikeRisk = analyses.some((a) => a.weekend_cycle.pre_weekend_hike_risk)
+          const anyCycleLow = analyses.some((a) => a.price_band.is_cycle_low)
 
           const validLastPrices = results
             .map((r) => {

@@ -4,7 +4,7 @@ import { Button } from '../../components/ui'
 import { Select } from '../../components/Select'
 import { useI18n } from '../../i18n'
 import { fuelKey, perGallon, sourceLabel } from '../../lib/format'
-import type { StationSummary } from './StationDetails'
+import type { StationSummary } from './stationTypes'
 
 const timestamp = (row: PriceObservation) => new Date(row.observation_kind === 'daily_check' ? row.observed_at : row.reported_at ?? row.observed_at).getTime()
 const seriesKey = (row: PriceObservation) => JSON.stringify([row.source, row.station_id, row.payment_type, row.condition])

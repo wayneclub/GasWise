@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
-import type { PlateRequest, VinRequest } from '../api/types'
+import type { VehicleIdentity } from './identityTypes'
+export type { VehicleIdentity } from './identityTypes'
 import {
   loadIdentity,
   loadAllIdentities,
@@ -9,7 +10,6 @@ import {
 } from './identityVault'
 import { requestPersistentStorage } from './localProfile'
 
-export type VehicleIdentity = { kind: 'vin'; value: VinRequest } | { kind: 'plate'; value: PlateRequest }
 
 export interface VehicleIdentityContextValue {
   identity: VehicleIdentity | null

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api } from '../../api/client'
 import { I18nProvider } from '../../i18n/I18nProvider'
 import { LocationSearch } from './LocationSearch'
-import type { Origin } from '../../lib/session'
+import type { Origin } from '../../lib/geoTypes'
 
 beforeEach(() => {
   localStorage.clear()

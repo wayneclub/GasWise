@@ -2,7 +2,7 @@ import type { SmartResult } from '../../api/types'
 import { useI18n } from '../../i18n'
 import { age, perGallon, sourceLabel } from '../../lib/format'
 import { reasonKey } from '../../lib/stationStatus'
-import type { StationSummary } from './StationDetails'
+import type { StationSummary } from './stationTypes'
 
 /** Keep discovery failures visible without presenting them as navigable recommendations. */
 export function ExcludedStations({ records, result }: {

@@ -107,3 +107,13 @@ uv run python ../scripts/tooling/export_openapi.py
 Source and test relocation preserved all 468 existing tests. Five package-boundary/import checks were added, bringing the suite to 473 passing tests. Ruff and formatting checks pass. The exported OpenAPI contract is unchanged. A built wheel also passes cold startup, health, synthetic recommendations and source discovery with browser imports blocked. Verification uses mocked or synthetic providers and makes no live or paid provider calls.
 
 The generic Git ignore rule for `parts/` is now anchored to `/parts/`, so classified parts source and tests are included in version control and wheel packaging.
+
+## Browser / backend independence and offline presentation
+
+The frontend builds using its own Node dependencies and committed generated API types. It never imports backend source or reads backend `.env`; the gateway URL/token are explicit server-side configuration. Both development and production Compose files allow either container to start independently. Backend availability is an HTTP state handled by the browser/gateway, not a prerequisite for serving the app shell. Deployment still validates both services and retains the existing rollback.
+
+`contracts/openapi.json` is exported from the backend and generates `frontend/src/api/schema.d.ts` as a one-way contract artifact. CI regenerates both and checks for drift, type-checks the frontend, rejects all browser import cycles (including type edges), and rejects backend module cycles and invalid layer imports. Leaf modules own location, vehicle identity and station-summary types so persistence/utilities do not import UI/hooks merely for types.
+
+Eligibility, membership/brand exclusions, trip costs, recommendation strategy, comparison orderings and offline packages are backend responsibilities. `POST /v1/smart/offline-pack` validates the held signed snapshot, ranks up to 250 cached records using the existing backend rules and builds a token-prefix index without fetching providers. The offline DTO excludes the user origin/destination, credentials and signature. The browser persists that public presentation package for 24 hours; it only performs indexed retrieval, preserves supplied order and formats the supplied values. It cannot rerank a new origin or settings while disconnected. Package metadata makes its original fuel/quantity/payment context and stale/offline status explicit.
+
+Full source graphs are checked without allowing cycles to hide behind dynamic/type-only imports. CI entry points: `npm run check:architecture` and `tests/app/test_package_boundaries.py`.

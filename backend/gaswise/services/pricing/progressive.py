@@ -29,7 +29,7 @@ class ProgressiveSearchManager:
         self.tasks: Set[asyncio.Task] = set()
 
     def _state(self, job: dict) -> ProgressiveSearchState:
-        return ProgressiveSearchState(**{key: value for key, value in job.items() if key != "updated_at"})
+        return ProgressiveSearchState(**{key: value for key, value in job.items() if key not in {"updated_at", "_changed"}})
 
     def prune(self) -> None:
         cutoff = monotonic() - self.job_ttl_seconds
@@ -57,6 +57,7 @@ class ProgressiveSearchManager:
             "result": None,
             "error": None,
             "updated_at": monotonic(),
+            "_changed": asyncio.Event(),
         }
         self.jobs[job_id] = job
         task = asyncio.create_task(self._run_search(job, query))
@@ -64,10 +65,31 @@ class ProgressiveSearchManager:
         task.add_done_callback(self.tasks.discard)
         return self._state(job)
 
-    async def poll(self, job_id: str) -> Optional[ProgressiveSearchState]:
+    async def poll(self, job_id: str, after_revision: int | None = None,
+                   wait_seconds: float = 15) -> Optional[ProgressiveSearchState]:
         self.prune()
         job = self.jobs.get(job_id)
-        return self._state(job) if job is not None else None
+        if job is None:
+            return None
+        if after_revision is not None and job["revision"] <= after_revision and job["status"] in {"pending", "partial"}:
+            changed = job.setdefault("_changed", asyncio.Event())
+            changed.clear()
+            if wait_seconds > 0:
+                try:
+                    await asyncio.wait_for(changed.wait(), timeout=wait_seconds)
+                except TimeoutError:
+                    pass
+        state = self._state(job)
+        # Unchanged in-progress polls send only status. Terminal states retain the result
+        # for older clients that finish only when a complete response includes a snapshot.
+        if after_revision is not None and state.revision <= after_revision and state.status not in {"complete", "failed"}:
+            state = state.model_copy(update={"result": None})
+        return state
+
+    @staticmethod
+    def notify(job):
+        if event := job.get("_changed"):
+            event.set()
 
     async def close(self) -> None:
         tasks = list(self.tasks)
@@ -89,6 +111,7 @@ class ProgressiveSearchManager:
                         result=result,
                         updated_at=monotonic(),
                     )
+                    self.notify(job)
                     return
 
                 sources = []
@@ -125,6 +148,7 @@ class ProgressiveSearchManager:
                                 result=merged,
                                 updated_at=monotonic(),
                             )
+                        self.notify(job)
                 finally:
                     for task in tasks:
                         if not task.done():
@@ -134,10 +158,12 @@ class ProgressiveSearchManager:
                     job.update(status="failed", error="smart_price_sources_unavailable", updated_at=monotonic())
                 elif len(job["completed_sources"]) == len(sources):
                     job.update(status="complete", updated_at=monotonic())
+                self.notify(job)
         except asyncio.CancelledError:
             raise
         except Exception:
             job.update(status="failed", error="progressive_search_failed", updated_at=monotonic())
+            self.notify(job)
 
     async def merge_results(self, results: List[SmartResult]) -> SmartResult:
         newest = results[-1]

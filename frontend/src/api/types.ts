@@ -5,14 +5,7 @@ type Schemas = components['schemas']
 export type SmartSearchBody = Schemas['SmartSearch']
 export type SmartResult = Schemas['SmartResult']
 export type SmartSnapshot = Schemas['SmartSnapshot-Output']
-export interface ProgressiveSearchState {
-  job_id: string
-  status: 'pending' | 'partial' | 'complete' | 'failed'
-  revision: number
-  completed_sources: string[]
-  result: SmartResult | null
-  error: string | null
-}
+export type ProgressiveSearchState = Schemas['ProgressiveSearchState']
 export type RankOptions = Schemas['RankOptions']
 export type SearchResult = Schemas['SearchResult']
 export type RankedStation = Schemas['RankedStation']
@@ -37,3 +30,9 @@ export type PartsSearchRequest = Schemas['PartsSearchRequest']
 export type PartsSearchResult = Schemas['PartsSearchResult']
 
 export type LocationResult = components['schemas']['LocationResult']
+
+export type StationSearchResult = Schemas['StationSearchResult']
+export type StationSearchCandidate = NonNullable<StationSearchResult['candidates']>[number]
+
+export type OfflineSearchPack = Schemas['OfflineSearchPack']
+export type OfflineStation = Schemas['OfflineStation']

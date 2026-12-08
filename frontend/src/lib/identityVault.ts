@@ -1,6 +1,6 @@
 /** Browser-only authenticated encryption. No network, localStorage, or plaintext fallback. */
 import { validIdentity } from './identity'
-import type { VehicleIdentity } from './vehicleIdentity'
+import type { VehicleIdentity } from './identityTypes'
 
 const DATABASE = 'gaswise-private-v1'
 const STORE = 'vault'

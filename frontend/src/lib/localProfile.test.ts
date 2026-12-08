@@ -4,7 +4,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DEFAULT_PREFS } from './prefs'
 import { exportPrivateBackup, getLocalProfile, importPrivateBackup, resetLocalProfile, shortProfileId } from './localProfile'
-import type { VehicleIdentity } from './vehicleIdentity'
+import type { VehicleIdentity } from './identityTypes'
 import { recordRefuel, saveFuelAssistantSettings } from './fuelAssistant'
 import { saveFavorite } from './favorites'
 

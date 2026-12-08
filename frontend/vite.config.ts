@@ -1,6 +1,4 @@
 /// <reference types="vitest/config" />
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv, type Plugin } from 'vite'
@@ -28,7 +26,8 @@ function optimizeHtmlShell(): Plugin {
       out = out.replace(cssLinkPattern, (fullMatch, fileName: string) => {
         const cssAsset = bundle[fileName]
         if (cssAsset && cssAsset.type === 'asset' && typeof cssAsset.source === 'string') {
-          delete bundle[fileName]
+          // Lazy chunks still preload this shared CSS asset, even when the shell inlines it.
+          // Keep it in the output so their dependency requests cannot reject page loading.
           return `<style>${cssAsset.source}</style>`
         }
         return fullMatch
@@ -39,23 +38,9 @@ function optimizeHtmlShell(): Plugin {
   }
 }
 
-// The GasWise service token must never reach the browser bundle. The dev proxy
-// reads it server-side (frontend/.env.local, then backend/.env) and injects it.
-function backendToken(env: Record<string, string>): string {
-  if (env.GASWISE_API_TOKEN) return env.GASWISE_API_TOKEN
-  try {
-    const line = readFileSync(resolve(import.meta.dirname, '../backend/.env'), 'utf8')
-      .split('\n')
-      .find((row) => row.startsWith('GASWISE_API_TOKEN='))
-    return line?.slice('GASWISE_API_TOKEN='.length).trim().replace(/^["']|["']$/g, '') ?? ''
-  } catch {
-    return ''
-  }
-}
-
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, import.meta.dirname, '')
-  const token = backendToken(env)
+  const token = env.GASWISE_API_TOKEN || ''
   return {
     plugins: [react(), tailwindcss(), optimizeHtmlShell()],
     build: {

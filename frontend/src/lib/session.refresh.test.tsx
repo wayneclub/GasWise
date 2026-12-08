@@ -1,3 +1,4 @@
+import * as network from './network'
 import { act, renderHook } from '@testing-library/react'
 import { useLayoutEffect, useRef } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -248,7 +249,9 @@ it('accurately computes Haversine distance between two coordinates', () => {
   expect(dist).toBeLessThan(560)
 })
 
-it('updates dynamic routes and rankings in background when device location moves past threshold', async () => {
+it('updates moved-device routes with a cooldown instead of flooding the connection', async () => {
+  let now = Date.now()
+  vi.spyOn(Date, 'now').mockImplementation(() => now)
   let watchCallback: ((pos: GeolocationPosition) => void) | null = null
   let clearWatchCalled = false
 
@@ -283,7 +286,13 @@ it('updates dynamic routes and rankings in background when device location moves
   })
   expect(fetchMock).toHaveBeenCalledTimes(1)
 
-  // Significant movement (> 400m): ~600 meters north -> triggers background fetch
+  // Movement during the cooldown does not start another full acquisition.
+  await act(async () => {
+    watchCallback?.({ coords: { latitude: 34.0576, longitude: -118.2437 } } as GeolocationPosition)
+  })
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+  now += 30001
+  // The same significant movement starts a search after the cooldown.
   await act(async () => {
     watchCallback?.({ coords: { latitude: 34.0576, longitude: -118.2437 } } as GeolocationPosition)
   })
@@ -293,4 +302,30 @@ it('updates dynamic routes and rankings in background when device location moves
 
   session.unmount()
   expect(clearWatchCalled).toBe(true)
+})
+
+
+it('keeps optional coverage and routes user-initiated on data-saving connections', async () => {
+  vi.spyOn(network, 'constrainedConnection').mockReturnValue(true)
+  const first = structuredClone(fixture) as unknown as SmartResult
+  first.snapshot.acquisition_options = { gasbuddy_page_limit: 1 }
+  first.ranking!.results[0].route.source = 'straight_line_estimate'
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify(first)))
+  const session = renderHook(() => useFuelSession(DEFAULT_PREFS))
+  await act(async () => session.result.current.start({ override: { lat:34,lng:-118 } }))
+  expect(fetch).toHaveBeenCalledTimes(1)
+  expect(session.result.current.phase).toBe('ready')
+})
+
+it('reduces passive refresh frequency on constrained connections', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(network, 'constrainedConnection').mockReturnValue(true)
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify(fixture)))
+  const session = renderHook(() => useFuelSession(DEFAULT_PREFS))
+  await act(async () => session.result.current.start({ override: { lat:34,lng:-118 } }))
+  await act(async () => vi.advanceTimersByTimeAsync(120000))
+  expect(fetch).toHaveBeenCalledTimes(1)
+  await act(async () => vi.advanceTimersByTimeAsync(180000))
+  expect(fetch).toHaveBeenCalledTimes(2)
 })

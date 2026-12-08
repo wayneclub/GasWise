@@ -542,3 +542,14 @@ async def test_maps_web_pool_fails_over_on_challenge_and_succeeds(tmp_path):
     finally:
         collection_egress_key.reset(token)
 
+
+
+def test_explicit_station_search_can_find_remote_stations_without_loosening_nearby_discovery():
+    row = record()
+    row[9][2], row[9][3] = 34.07, -117.93
+    assert not MapsWebProvider.parse([row], query(radius_meters=1000)).inventory
+    result = MapsWebProvider.parse([row], query(radius_meters=1000, restrict_radius=False))
+    assert len(result.inventory) == 1
+    # Country and station-category validation still apply outside the radius.
+    row[243] = 'CA'
+    assert not MapsWebProvider.parse([row], query(restrict_radius=False)).inventory

@@ -1,7 +1,7 @@
 import { validIdentity } from './identity'
 import type { Prefs } from './prefs'
 import { normalizePrefs } from './prefs'
-import type { VehicleIdentity } from './vehicleIdentity'
+import type { VehicleIdentity } from './identityTypes'
 import { loadFuelAssistant, type FuelAssistantSettings, type RefuelEvent } from './fuelAssistant'
 import { loadLifeZones, type LifeZone } from './lifeZones'
 import { loadFavorites, type FavoriteStation } from './favorites'

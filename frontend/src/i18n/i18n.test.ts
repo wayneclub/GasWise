@@ -3,7 +3,7 @@ import { en } from './en'
 import { es } from './es'
 import { ja } from './ja'
 import { ko } from './ko'
-import { detectLocale, isCatalogLoaded, loadCatalog, registerCatalog, translator } from './index'
+import { detectLocale, isCatalogLoaded, loadCatalog, translator } from './index'
 import { zhTW } from './zh-TW'
 import { zhCN } from './zh-CN'
 

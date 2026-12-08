@@ -15,14 +15,15 @@ from gaswise.contracts.search import (
 )
 from gaswise.domain.ports import Provider, ProviderError
 from gaswise.domain.pricing.comparison import (
-    matches_brand,
     cashback_rate,
     comparable_prices,
     comparison_price,
+    matches_brand,
     net_purchase_price,
     select_prices,
 )
 from gaswise.domain.pricing.fuel import fuel_model, route_fuel
+from gaswise.domain.pricing.offline import comparison_orderings
 from gaswise.domain.pricing.top_tier import tag_top_tier
 from gaswise.domain.vehicles.fuel_policy import check_vehicle_fuel, resolve_fuel_query
 from gaswise.services.pricing.collection import collect_prices
@@ -38,7 +39,7 @@ class SearchService:
         self.vehicles, self.vehicle_profile = vehicles, vehicle_profile
         self.top_tier = top_tier
 
-    async def search(self, query: Search) -> SearchResult:
+    async def search(self, query: Search, *, result_limit: int | None = None) -> SearchResult:
         vehicle = self.vehicle_profile
         if query.vehicle_id is not None:
             if vehicle is None:
@@ -90,7 +91,9 @@ class SearchService:
             from gaswise.domain.pricing.comparison import distance_meters
 
             selections.sort(key=lambda s: distance_meters(query.origin, s.station.location))
-            selections = selections[:candidate_limit]
+            explicit = [s for s in selections if s.key in query.comparison_station_ids]
+            nearby = [s for s in selections if s.key not in query.comparison_station_ids]
+            selections = [*nearby[:max(0, candidate_limit - len(explicit))], *explicit]
             warnings.append(f"Candidate limit: only the nearest {candidate_limit} merged stations were routed.")
         results = []
         costs = {}
@@ -305,6 +308,14 @@ class SearchService:
         if query.strategy == "best_value":
             results, _ = prefer_top_tier(results)
         decision = decide(results, statuses, query.strategy)
+        # Explicitly added stations remain visible even when outside the automatic shortlist.
+        compared = [row for row in results if row.price_comparison.station_key in query.comparison_station_ids]
+        limit = min(250, result_limit) if result_limit is not None else query.max_results
+        displayed = results[:limit]
+        for row in compared:
+            if row not in displayed:
+                displayed = [*displayed[:max(0, limit - len(compared))], *compared]
+                break
         return SearchResult(
             applied_octane_aki=query.required_octane,
             octane_policy=query.octane_policy,
@@ -312,7 +323,8 @@ class SearchService:
             mode=self.mode,
             strategy=query.strategy,
             baseline_route=baseline,
-            results=results[: query.max_results],
+            results=displayed,
+            comparison_orderings=comparison_orderings(displayed, query.comparison_station_ids),
             warnings=warnings,
             excluded_count=excluded,
             source_statuses=statuses,

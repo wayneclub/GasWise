@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
+import { gzipSync } from 'node:zlib'
+import { readdir, readFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { after, test } from 'node:test'
 
@@ -75,9 +77,56 @@ test('cannot read files outside the static build', async () => {
   assert.equal(result.status, 404)
   assert.equal((await result.json()).detail, 'not_found')
 })
+test('proxies explicit station search and comparison through the authenticated gateway', async () => {
+  for (const path of ['/v1/smart/stations/search', '/v1/smart/stations/add', '/v1/smart/offline-pack']) {
+    const body = { text: 'west covina costco gas station', signature: 'example' }
+    const response = await fetch(`${base}/api${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { echoed: body })
+  }
+})
+
+test('accepts compressed JSON snapshots and bounds decompression', async () => {
+  const body = { text: 'station '.repeat(10000) }
+  const response = await fetch(`${base}/api/v1/smart/rerank`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' }, body: gzipSync(JSON.stringify(body)) })
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('X-GasWise-Request-Encoding'), 'gzip')
+  assert.deepEqual(await response.json(), { echoed: body })
+  const oversized = await fetch(`${base}/api/v1/smart/rerank`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' }, body: gzipSync(JSON.stringify({ text: 'x'.repeat(2 * 1024 * 1024) })) })
+  assert.equal(oversized.status, 413)
+})
+
 test('enforces the gateway rate limit', async () => {
   let result
   for (let count = 0; count < 30; count++) result = await fetch(`${base}/api/v1/vehicles/resolve`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
   assert.equal(result.status, 429)
   assert.ok(Number(result.headers.get('retry-after')) > 0)
+})
+
+
+test('serves every CSS asset referenced by lazy-loaded production chunks', async () => {
+  const dir = new URL('./dist/assets/', import.meta.url)
+  const files = await readdir(dir)
+  const referenced = new Set()
+  for (const file of files.filter(name => name.endsWith('.js'))) {
+    const source = await readFile(new URL(file, dir), 'utf8')
+    for (const match of source.matchAll(/assets\/[^"'\s]+\.css/g)) referenced.add(match[0])
+  }
+  assert.ok(referenced.size > 0, 'production chunks must expose their CSS dependencies')
+  for (const path of referenced) {
+    const response = await fetch(`${base}/${path}`)
+    assert.equal(response.status, 200, `missing lazy CSS dependency: ${path}`)
+    assert.match(response.headers.get('content-type'), /text\/css/)
+  }
+})
+
+
+test('compresses production JavaScript for bandwidth-limited connections', async () => {
+  const assets = await readdir(new URL('./dist/assets/', import.meta.url))
+  const script = assets.find(name => name.startsWith('vendor-react-') && name.endsWith('.js'))
+  assert.ok(script)
+  const response = await fetch(`${base}/assets/${script}`, { headers: { 'Accept-Encoding': 'gzip' } })
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('content-encoding'), 'gzip')
+  assert.match(response.headers.get('vary') ?? '', /Accept-Encoding/i)
 })

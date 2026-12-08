@@ -103,7 +103,6 @@ export function RefuelLog({ prefs }: { prefs: Prefs }) {
     try {
       await recordRefuel(now, {
         fuelType: prefs.fuelType,
-        source: 'manual',
       })
       await refresh(now)
     } finally {

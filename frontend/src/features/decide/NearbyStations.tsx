@@ -8,7 +8,8 @@ import { comparisonPrice, perGallon } from '../../lib/format'
 import type { NavApp, Prefs } from '../../lib/prefs'
 import { reasonKey } from '../../lib/stationStatus'
 import { ExcludedStations } from './ExcludedStations'
-import { StationDetails, StationRating, TopTierBadge, type StationSummary } from './StationDetails'
+import { StationDetails, StationRating, TopTierBadge } from './StationDetails'
+import type { StationSummary } from './stationTypes'
 import { FavoriteButton } from '../../components/FavoriteButton'
 
 export function NearbyStations({ result, navApp, onExpandRoutes, allowUnknownPayment, onUnknownPayment, prefs }: { prefs?: Prefs; allowUnknownPayment?: boolean; onUnknownPayment?: (value: boolean) => void; result: SmartResult; navApp: NavApp; onExpandRoutes?: () => void }) {

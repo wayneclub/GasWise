@@ -1,5 +1,6 @@
+import { AsyncPanel } from './components/AsyncPanel'
 import { BellIcon, CheckCircleIcon, GasPumpIcon, GearSixIcon, UserIcon, WrenchIcon } from '@phosphor-icons/react'
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, useEffect, useState } from 'react'
 import { LanguagePicker } from './components/LanguagePicker'
 import { PreferencesForm } from './features/setup/PreferencesForm'
 import { useI18n } from './i18n'
@@ -15,6 +16,11 @@ export function ServiceTabs({ prefs, update, replace }: { prefs: Prefs; update: 
   const [settingsView, setSettingsView] = useState<'all' | 'alerts' | null>(null)
   const settingsOpen = settingsView !== null
   const [tab, setTab] = useState<'fuel' | 'parts' | 'my'>('fuel')
+  const [visitedTabs, setVisitedTabs] = useState<('fuel' | 'parts' | 'my')[]>(['fuel'])
+  const selectTab = (next: 'fuel' | 'parts' | 'my') => {
+    setVisitedTabs(current => current.includes(next) ? current : [...current, next])
+    setTab(next)
+  }
   const [toast, setToast] = useState<{ stationName: string } | null>(null)
 
   useEffect(() => {
@@ -37,7 +43,7 @@ export function ServiceTabs({ prefs, update, replace }: { prefs: Prefs; update: 
   const TABS = ['fuel', 'parts', 'my'] as const
 
   const handleNavigateToGarage = () => {
-    setTab('my')
+    selectTab('my')
     setSettingsView(null)
     requestAnimationFrame(() => {
       const el = document.getElementById('garage-section')
@@ -59,12 +65,12 @@ export function ServiceTabs({ prefs, update, replace }: { prefs: Prefs; update: 
                   event.preventDefault()
                   const idx = TABS.indexOf(tab)
                   const next = event.key === 'Home' ? TABS[0] : event.key === 'End' ? TABS[TABS.length - 1] : event.key === 'ArrowRight' ? TABS[(idx + 1) % TABS.length] : TABS[(idx - 1 + TABS.length) % TABS.length]
-                  setTab(next)
+                  selectTab(next)
                   setSettingsView(null)
                   document.getElementById(`tab-${next}`)?.focus()
                 }
               }}
-              tabIndex={tab === key ? 0 : -1} onClick={() => { setTab(key); setSettingsView(null) }}><Icon size={18} className="hidden sm:block" />{t(`nav.${key}`)}</button>
+              tabIndex={tab === key ? 0 : -1} onClick={() => { selectTab(key); setSettingsView(null) }}><Icon size={18} className="hidden sm:block" />{t(`nav.${key}`)}</button>
           })}
         </nav>
         <LanguagePicker compact value={prefs.locale} onChange={locale => update({ locale })} className="ml-auto shrink-0" />
@@ -73,13 +79,13 @@ export function ServiceTabs({ prefs, update, replace }: { prefs: Prefs; update: 
       </div>
     </header>
     <div role="tabpanel" id="panel-fuel" aria-labelledby="tab-fuel" hidden={settingsOpen || tab !== 'fuel'}>
-      <Suspense fallback={null}>
+      <AsyncPanel>
         <Decide active={!settingsOpen && tab === 'fuel'} prefs={prefs} update={update} onSettings={() => setSettingsView('all')} onEditCar={handleNavigateToGarage} />
-      </Suspense>
+      </AsyncPanel>
     </div>
     <div role="tabpanel" id="panel-parts" aria-labelledby="tab-parts" hidden={settingsOpen || tab !== 'parts'}>
-      <Suspense fallback={null}>
-        <Parts
+      <AsyncPanel>
+        {visitedTabs.includes('parts') ? <Parts
           vehicle={prefs.vehicle}
           garage={prefs.garage && prefs.garage.length > 0 ? prefs.garage : (prefs.vehicle ? [prefs.vehicle] : [])}
           onSelectVehicle={(car) =>
@@ -89,14 +95,14 @@ export function ServiceTabs({ prefs, update, replace }: { prefs: Prefs; update: 
               mpg: car.combinedMpg,
             })
           }
-          onChooseCar={() => { setTab('my'); setSettingsView(null) }}
-        />
-      </Suspense>
+          onChooseCar={() => { selectTab('my'); setSettingsView(null) }}
+        /> : null}
+      </AsyncPanel>
     </div>
     <div role="tabpanel" id="panel-my" aria-labelledby="tab-my" hidden={settingsOpen || tab !== 'my'}>
-      <Suspense fallback={null}>
-        <MyPage prefs={prefs} update={update} replace={replace} onNavigateToFuel={() => { setTab('fuel'); setSettingsView(null) }} />
-      </Suspense>
+      <AsyncPanel>
+        {visitedTabs.includes('my') ? <MyPage prefs={prefs} update={update} replace={replace} onNavigateToFuel={() => { selectTab('fuel'); setSettingsView(null) }} /> : null}
+      </AsyncPanel>
     </div>
     {settingsOpen ? (
       <main aria-label={t('decide.settings')} className="mx-auto max-w-5xl px-4 py-6 sm:py-8 lg:py-10">
@@ -112,7 +118,7 @@ export function ServiceTabs({ prefs, update, replace }: { prefs: Prefs; update: 
             {t('settings.back')}
           </button>
         </div>
-        <PreferencesForm prefs={prefs} update={update} replace={replace} advanced />
+        <AsyncPanel><PreferencesForm prefs={prefs} update={update} replace={replace} advanced /></AsyncPanel>
       </main>
     ) : null}
     {toast ? (
@@ -129,7 +135,7 @@ export function ServiceTabs({ prefs, update, replace }: { prefs: Prefs; update: 
           type="button"
           onClick={() => {
             setToast(null)
-            setTab('my')
+            selectTab('my')
             setSettingsView(null)
           }}
           className="ml-1 shrink-0 rounded bg-accent/10 px-2 py-1 font-semibold text-accent hover:bg-accent/20"

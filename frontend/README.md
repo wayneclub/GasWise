@@ -4,7 +4,7 @@ Mobile-first decision screen for the GasWise API: open it, and it answers which 
 
 ## Run
 
-The dev server proxies `/api` to the backend and injects the service token server-side. The token is read from `frontend/.env.local` (`GASWISE_API_TOKEN=...`) or, if absent, from `backend/.env`. It never enters the browser bundle. Do not use a `VITE_` prefix for it.
+The dev server proxies `/api` to the backend and injects the service token server-side. Configure the server-only token explicitly in the process environment or `frontend/.env.local` (`GASWISE_API_TOKEN=...`); the frontend never reads the backend filesystem. It never enters the browser bundle. Do not use a `VITE_` prefix for it.
 
 ```sh
 npm install
@@ -98,7 +98,7 @@ npm start                  # http://127.0.0.1:4173
 npm run test:gateway       # authentication, origin, traversal and rate-limit checks
 ```
 
-`server.mjs` serves only `dist/`, proxies only the app's POST endpoints, injects the service token server-side, rejects cross-origin submissions, caps request bodies and applies 30 requests/minute per connection address. The token comes from the process environment, `frontend/.env.local`, then `backend/.env`; it never enters the bundle. Override `GASWISE_API_URL`, `HOST` or `PORT` explicitly. Local binding is the default. Public deployment requires an HTTPS reverse proxy and appropriate per-user access controls and quotas; this service-token gateway is not a multi-user identity system.
+`server.mjs` serves only `dist/`, proxies only the app's POST endpoints, injects the service token server-side, rejects cross-origin submissions, caps request bodies and applies 30 requests/minute per connection address. The token comes from the process environment or `frontend/.env.local`; it never enters the bundle. Override `GASWISE_API_URL`, `HOST` or `PORT` explicitly. Local binding is the default. Public deployment requires an HTTPS reverse proxy and appropriate per-user access controls and quotas; this service-token gateway is not a multi-user identity system.
 
 Location permission must be granted by the user in a supported browser. Loopback is a secure context; a phone visiting a LAN IP needs HTTPS. A responsive viewport test does not prove a physical phone GPS fix.
 
@@ -127,3 +127,21 @@ With a recommendation available, fill controls collapse to a fuel/amount/payment
 Station addresses are buttons in recommendations, leaderboards, comparisons, nearby stations and details. Tapping copies the full source address, even when the displayed text is abbreviated, and shows localized feedback. A denied or unavailable clipboard exposes the complete address for manual selection. Parts without VIN/plate identity offers one vehicle setup action before showing the search form.
 
 Validation: 89 frontend tests, production build, and local browser checks at desktop, 390px and 320px widths. Browser fuel checks used synthetic demo stations with a fixed test location; clipboard contents were read back after clicks in the recommendation, leaderboard and detail sheet. These checks do not establish production deployment or live upstream pricing.
+
+### Search for a station missing from the rankings
+
+The home page's **Search gas stations** field performs a new station-name/address search (for example, `west covina costco gas station`). Select a result with **Add to comparison**. This adds only that station to the existing signed price snapshot, keeping the original starting point, destination, fuel grade, fill amount, payment and membership settings. Up to five explicitly selected stations may exceed the nearby discovery radius. They remain visible in the comparison list; eligibility rules still apply, and unavailable prices or routes have explicit states.
+
+`POST /v1/smart/stations/search` accepts the held snapshot/signature and search text (2–200 characters). `POST /v1/smart/stations/add` additionally accepts a `place_id` from those results, revalidates it against the cached provider search, collects prices around that station and calculates its route from the original trip. Both use the authenticated gateway and bounded operation runner. No client-supplied price or coordinate is trusted as a station result.
+
+Nearby background price refresh retains manually added station quotes with their original source timestamps; it does not claim they were freshly checked. A new area/fuel/trip search resets the explicit comparison list. Existing snapshots require the matching backend contract, so deploy the backend before the frontend. No database migration is required; rollback both builds together if needed.
+
+### Weak-network behavior
+
+The production gateway negotiates gzip responses and compressed snapshot uploads; normal JSON remains supported. Searches long-poll revision changes instead of repeatedly downloading unchanged results. Unvisited tabs load on first use. A service worker caches only the public app shell, while the existing per-tab snapshot can restore the previous fuel comparison offline with an explicit stale-data notice. Optional background work and GPS updates are paced on constrained connections. See [the performance audit](../docs/weak-network-performance.md) for measurements, reproduction commands, compatibility and remaining limits.
+
+### Offline station search and backend ownership
+
+Use **Download offline search** after an online search. The backend verifies the signed snapshot and creates a bounded 24-hour package containing public station names/addresses, token-prefix postings, precomputed rankings, costs and travel times. This endpoint makes no provider requests. The package deliberately excludes the visitor origin/destination, vehicle identity and snapshot signature. The browser keeps one latest package in IndexedDB and supports explicit removal. Offline search only intersects the backend-built postings and keeps the backend record order. It displays the download's fuel/quantity/payment context, source price timestamps and an offline notice; it does not calculate new trips or prices. Uncached names/areas still require a connection.
+
+The online comparison selector likewise selects `comparison_orderings` provided by the backend, instead of locally sorting financial results. Browser-only persistence, lookup and number formatting remain client responsibilities. `npm run check:architecture` rejects circular imports including type-only imports and rejects reaching into backend source/configuration. Frontend and backend containers can start independently; communication uses the versioned HTTP contract, with generated browser types committed to the frontend.

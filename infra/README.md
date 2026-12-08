@@ -86,3 +86,5 @@ replacement generation; systemd checks the persisted cooldown every five minutes
 This bounds authentication/rebuild attempts without requiring an operator to
 delete `egress-2-state.json`.
 Do not enable an unhealthy exit in `GASWISE_PRICING_EGRESS_PROXIES`.
+
+Frontend startup no longer waits for backend health. The app shell and its local offline data remain accessible while the API starts or is unavailable. `deploy.sh --wait` continues to require both containers healthy before accepting a release.

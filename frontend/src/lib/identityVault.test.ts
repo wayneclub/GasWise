@@ -9,7 +9,7 @@ import {
   saveVehicleIdentity,
   saveAllIdentities,
 } from './identityVault'
-import type { VehicleIdentity } from './vehicleIdentity'
+import type { VehicleIdentity } from './identityTypes'
 
 const identity:VehicleIdentity={kind:'vin',value:{vin:'A'.repeat(17)}}
 beforeEach(()=>{vi.stubGlobal('indexedDB',new IDBFactory());vi.stubGlobal('crypto',webcrypto)})

@@ -6,7 +6,7 @@ import { age, fuelKey, perGallon, sourceLabel } from '../../lib/format'
 import { navigationUrl } from '../../lib/navigation'
 import { recordStationRefuel } from '../../lib/fuelAssistant'
 import type { NavApp } from '../../lib/prefs'
-import type { StationSummary } from './StationDetails'
+import type { StationSummary } from './stationTypes'
 
 function fallbackStations(result: SmartResult) {
   const stations = new Map<string, StationSummary>()

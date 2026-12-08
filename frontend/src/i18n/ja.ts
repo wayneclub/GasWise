@@ -1,6 +1,38 @@
 import type { MessageKey } from './en'
 
 export const ja: Record<MessageKey, string> = {
+  'coverage.user_excluded': "給油所の設定で除外済み",
+  'offline.download': "オフライン検索を保存",
+  'offline.saving': "保存中…",
+  'offline.saved': "検索データを24時間保存しました。",
+  'offline.clear': "保存データを削除",
+  'offline.unavailable': "接続中に地域データをダウンロードしてからオフライン検索を使ってください。",
+  'offline.context': "保存データ：{fuel} · {gallons} gal · {payment}。費用と順序は保存時の出発地と設定に基づきます。価格と交通情報はリアルタイムではありません。",
+  'offline.difference': "{name}との比較：合計で{amount}高い。",
+  'offline.empty': "保存した地域内に一致する店舗がありません。他の地域の検索には接続が必要です。",
+  'offline.failed': "データを保存できませんでした。再試行してください。",
+
+  'ui.loading': "読み込み中…",
+  'network.panelFailed': "このセクションを読み込めません。他のタブを使うか、再読み込みしてください。",
+
+  'cache.offline': "オフラインです。前回取得した情報を表示しています。価格と交通情報は未更新です。",
+  'stationSearch.title': "給油所を検索",
+  'stationSearch.hint': "ランキングにない店舗も、名前や住所で検索して追加できます。現在の出発地と給油設定で比較します。",
+  'stationSearch.placeholder': "例：west covina costco gas station",
+  'stationSearch.search': "検索",
+  'stationSearch.searching': "検索中…",
+  'stationSearch.add': "比較に追加",
+  'stationSearch.adding': "追加中…",
+  'stationSearch.added': "比較に追加済み",
+  'stationSearch.addedHint': "同じ出発地と給油設定で下の比較に追加しました。",
+  'stationSearch.empty': "給油所が見つかりません。都市名、ブランド名、住所で検索してください。",
+  'stationSearch.error': "店舗情報を取得できませんでした。現在の比較を保持しています。再試行してください。",
+  'stationSearch.expired': "周辺の価格を更新してから再検索してください。",
+  'stationSearch.limit': "周辺検索ごとに最大5店舗を追加できます。地域を再検索するとリセットされます。",
+  'stationSearch.selectionExpired': "この結果は利用できなくなりました。再検索してください。",
+  'stationSearch.needLocation': "移動費用を比較するには、先に出発地を選んでください。",
+  'stationSearch.total': "合計 {cost} · 車程 {time}",
+
   'stations.preferences': "給油所の設定",
   'stations.hint': "除外したブランドと店舗は推薦されません。費用と所要時間が同じ場合、優先ブランドを選びます。",
   'stations.brandSearch': "ブランドを検索",

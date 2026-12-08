@@ -25,7 +25,7 @@ function minimum(values: (number | null)[]) {
   return valid.length ? Math.min(...valid) : null
 }
 
-export function StationList({ rows, navApp = 'google', tripMode = 'round_trip' }: { rows: RankedStation[]; navApp?: NavApp; tripMode?: 'round_trip' | 'on_route' }) {
+export function StationList({ rows, orderings, comparisonIds = [], navApp = 'google', tripMode = 'round_trip' }: { rows: RankedStation[]; comparisonIds?: string[]; orderings?: Record<string, string[]>; navApp?: NavApp; tripMode?: 'round_trip' | 'on_route' }) {
   const { t } = useI18n()
   const id = useId()
   const [selected, setSelected] = useState<RankedStation | null>(null)
@@ -38,7 +38,11 @@ export function StationList({ rows, navApp = 'google', tripMode = 'round_trip' }
   const lowest = minimum(entries.map(entry => entry.cost))
   const quickest = minimum(entries.map(entry => entry.time))
   const lowestPrice = minimum(entries.map(entry => entry.price))
-  const ordered = entries.filter(({ row }) => `${row.station.name} ${row.station.address}`.toLowerCase().includes(query.trim().toLowerCase())).sort((a, b) => (a[sort] ?? Infinity) - (b[sort] ?? Infinity) || a.index - b.index)
+  const byKey = new Map(entries.map(entry => [entry.row.price_comparison?.station_key ?? entry.row.station.canonical_id ?? `${entry.row.station.source}:${entry.row.station.id}`, entry]))
+  const backendOrder = orderings?.[sort]
+  const ordered = (backendOrder ? backendOrder.flatMap(key => byKey.has(key) ? [byKey.get(key)!] : []) : entries)
+    .filter(({ row }) => `${row.station.name} ${row.station.address}`.toLowerCase().includes(query.trim().toLowerCase()))
+  const isCompared = (row: RankedStation) => comparisonIds.includes(row.station.canonical_id ?? `${row.station.source}:${row.station.id}`)
   const timeLabel = t(tripMode === 'on_route' ? 'comparison.detourTime' : 'comparison.roundTrip')
   return <section aria-label={t('list.compare', { count: rows.length })} className="station-comparison min-w-0 rounded-box border border-line bg-surface">
     <h2><button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}
@@ -48,11 +52,11 @@ export function StationList({ rows, navApp = 'google', tripMode = 'round_trip' }
     {open ? <div id={id}>
       <div className="flex flex-col gap-3 px-4 pb-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
         <p className="flex min-w-0 items-start gap-1.5 text-xs leading-relaxed text-muted"><InfoIcon size={16} aria-hidden="true" className="mt-0.5 shrink-0" /><span>{t('comparison.basis')}</span></p>
-        <Select<Sort> label={t('comparison.sort')} value={sort} onChange={next => { setSort(next); setVisible(5) }} className="w-full shrink-0 sm:w-48" options={[
+        {orderings?.cost ? <Select<Sort> label={t('comparison.sort')} value={sort} onChange={next => { setSort(next); setVisible(5) }} className="w-full shrink-0 sm:w-48" options={[
           { value: 'cost', label: t('comparison.sortCost'), icon: <CoinsIcon size={19} /> },
           { value: 'time', label: t('comparison.sortTime'), icon: <ClockIcon size={19} /> },
           { value: 'price', label: t('comparison.sortPrice'), icon: <GasPumpIcon size={19} /> },
-        ]} />
+        ]} /> : null}
       </div>
       <label className="mx-4 mb-4 flex flex-col gap-2 text-sm sm:mx-5">{t('stations.search')}<TextInput type="search" value={query} onChange={e => { setQuery(e.target.value); setVisible(5) }} /></label>
       {!ordered.length ? <p role="status" className="px-4 pb-4 text-sm text-muted">{t('stations.empty')}</p> : null}
@@ -64,6 +68,7 @@ export function StationList({ rows, navApp = 'google', tripMode = 'round_trip' }
               <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                 <FavoriteButton station={row.station} size={16} className="!size-7 shrink-0 -ml-1" />
                 <a href={googleStationUrl(row.station)} target="_blank" rel="noreferrer" className="break-words text-base font-semibold underline decoration-line underline-offset-4">{row.station.name}</a>
+                {isCompared(row) ? <span className="text-xs text-accent">{t('stationSearch.added')}</span> : null}
                 {row.station.top_tier_brand ? <TopTierBadge brand={row.station.top_tier_brand} /> : null}
                 <button type="button" onClick={() => setSelected(row)} aria-label={`${t('station.view')} ${row.station.name}`} className="ml-auto min-h-11 shrink-0 rounded-control px-2 text-xs text-muted underline hover:bg-sunken focus-visible:outline-accent">{t('station.view')}</button>
               </div>

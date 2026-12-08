@@ -193,8 +193,8 @@ class SmartService:
     async def start_progressive_search(self, query):
         return await self.progressive.start(query)
 
-    async def poll_progressive_search(self, job_id):
-        return await self.progressive.poll(job_id)
+    async def poll_progressive_search(self, job_id, after_revision=None):
+        return await self.progressive.poll(job_id, after_revision=after_revision)
 
     async def _run_progressive_search(self, job, query):
         return await self.progressive._run_search(job, query)
@@ -779,6 +779,8 @@ class SmartService:
         # The signed vehicle configuration and precise trip stay fixed during price refresh.
         fresh = await self.collect(SmartSearch.model_validate(values), previous.vehicle)
         snapshot = fresh.snapshot
+        from gaswise.services.pricing.station_comparison import retain_comparisons
+        retain_comparisons(previous, snapshot)
         checked = previous.routes_checked_at or previous.collected_at
         snapshot.routes_checked_at = checked
         snapshot.baseline = previous.baseline.model_copy(deep=True) if previous.baseline else None
@@ -798,6 +800,22 @@ class SmartService:
             fresh.ranking = await self.rank(snapshot, snapshot.query)
         fresh.signature = self.sign(snapshot)
         return fresh
+
+    async def offline_pack(self, request):
+        from gaswise.domain.pricing.offline import build_offline_pack
+        self.verify(request.snapshot, request.signature)
+        snapshot = request.snapshot
+        ranking = await self.rank(snapshot, snapshot.query, result_limit=250) if snapshot.baseline else None
+        view = SmartResult(snapshot=snapshot, signature=request.signature, ranking=ranking, upstream_calls={})
+        return build_offline_pack(snapshot, ranking, view.coverage.station_statuses)
+
+    async def search_stations(self, request):
+        from gaswise.services.pricing.station_comparison import search_stations
+        return await search_stations(self, request)
+
+    async def add_station(self, request):
+        from gaswise.services.pricing.station_comparison import add_station
+        return await self.coalesce("add-station:" + request.model_dump_json(), lambda: add_station(self, request))
 
     async def add_routes(self, request):
         return await self.coalesce(
@@ -820,12 +838,12 @@ class SmartService:
             upstream_calls=calls,
         )
 
-    async def rank(self, snapshot, query):
+    async def rank(self, snapshot, query, *, result_limit=None):
         if snapshot.baseline is None:
             raise SnapshotNoRoutesError()
         result = await SearchService(
             SnapshotProvider(snapshot), self.mode, vehicle_profile=snapshot.vehicle
-        ).search(query)
+        ).search(query, result_limit=result_limit)
         result.source_statuses = snapshot.source_statuses
         for row in [*result.results, *(row for board in result.leaderboards.values() for row in board)]:
             row.regional_benchmark = match_benchmark(row.station, snapshot.regional_averages)

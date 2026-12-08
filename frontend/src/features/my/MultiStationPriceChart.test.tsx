@@ -152,7 +152,8 @@ describe('MultiStationPriceChart', () => {
     expect(costcoToggle.className).not.toContain('line-through')
 
     // Verify trend callback was triggered
-    expect(onTrendAnalysis).toHaveBeenCalled()
+    expect(onTrendAnalysis).toHaveBeenCalledWith(expect.objectContaining({ trend: 'falling', cycleLow: true, preWeekendHikeRisk: false }))
+    expect(onTrendAnalysis.mock.calls[0][0].delta).toBeCloseTo(-0.06)
   })
 
   it('handles empty observations gracefully', async () => {

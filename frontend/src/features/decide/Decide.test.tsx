@@ -355,3 +355,42 @@ it('clicking navigate or record button records refuel and shows toast notificati
 })
 })
 
+
+it('lets the home page search for a missing station and compare it without moving the starting point', async () => {
+  const current = structuredClone(demo)
+  current.snapshot.expires_at = new Date(Date.now() + 600000).toISOString()
+  const added = structuredClone(current)
+  const candidate = { place_id: 'west-covina', name: 'Costco Gasoline', address: 'West Covina, CA', location: { lat: 34.07, lng: -117.93 }, available_fuel_types: ['premium'], distance_meters: 12000, discovery_state: 'observed' as const }
+  added.snapshot.query.comparison_station_ids = ['google_places:west-covina']
+  added.snapshot.inventory = [...(added.snapshot.inventory ?? []), candidate]
+  const row = structuredClone(added.ranking!.results[0])
+  row.station = { ...row.station, id: 'named-costco', canonical_id: 'google_places:west-covina', name: candidate.name, address: candidate.address, location: candidate.location }
+  added.snapshot.stations.push(row.station)
+  added.ranking!.results.push(row)
+  const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((url) => respond(String(url).endsWith('/stations/search') ? { candidates: [candidate] } : String(url).endsWith('/stations/add') ? added : current))
+  render(<App />)
+  await screen.findByRole('heading', { name: 'Chevron', level: 2 })
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search gas stations' }), { target: { value: 'west covina costco gas station' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Add to comparison' }))
+  expect(await screen.findByRole('link', { name: 'Costco Gasoline' })).toBeInTheDocument()
+  const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/stations/add'))!
+  const body = JSON.parse(String(call[1]?.body))
+  expect(body.place_id).toBe('west-covina')
+  expect(body.snapshot.query.origin).toEqual(demo.snapshot.query.origin)
+  expect(screen.getByRole('heading', { name: 'Chevron', level: 2 })).toBeInTheDocument()
+})
+
+
+it('allows station search after the first usable source while slower sources are still completing', async () => {
+  const partial = structuredClone(demo)
+  partial.snapshot.expires_at = new Date(Date.now() + 600000).toISOString()
+  vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+    if (String(url).endsWith('/start')) return respond({ job_id: 'slow-job', revision: 1, status: 'partial', completed_sources: ['maps'], result: partial, error: null })
+    return new Promise(() => {})
+  })
+  render(<App />)
+  await screen.findByRole('heading', { name: 'Chevron', level: 2 })
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Search gas stations' }), { target: { value: 'Costco' } })
+  expect(screen.getByRole('button', { name: 'Search' })).toBeEnabled()
+})

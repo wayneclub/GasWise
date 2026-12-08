@@ -1534,6 +1534,135 @@
         ]
       }
     },
+    "/v1/smart/stations/search": {
+      "post": {
+        "summary": "Station Search",
+        "operationId": "station_search_v1_smart_stations_search_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmartStationSearch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StationSearchResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/smart/stations/add": {
+      "post": {
+        "summary": "Station Add",
+        "operationId": "station_add_v1_smart_stations_add_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmartStationAdd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SmartResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/smart/offline-pack": {
+      "post": {
+        "summary": "Offline Pack",
+        "operationId": "offline_pack_v1_smart_offline_pack_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SmartOfflineRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfflineSearchPack"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/v1/recommendations": {
       "post": {
         "summary": "Recommendations",
@@ -3343,6 +3472,11 @@
             "title": "Max Results",
             "default": 20
           },
+          "restrict_radius": {
+            "type": "boolean",
+            "title": "Restrict Radius",
+            "default": true
+          },
           "search_text": {
             "type": "string",
             "maxLength": 200,
@@ -3558,6 +3692,242 @@
           "confidence"
         ],
         "title": "NeedStateUpdate"
+      },
+      "OfflineSearchPack": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Version",
+            "default": 1
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "context_id": {
+            "type": "string",
+            "title": "Context Id"
+          },
+          "fuel_type": {
+            "type": "string",
+            "enum": [
+              "regular",
+              "midgrade",
+              "premium",
+              "diesel"
+            ],
+            "title": "Fuel Type"
+          },
+          "gallons": {
+            "type": "string",
+            "title": "Gallons"
+          },
+          "payment_type": {
+            "type": "string",
+            "enum": [
+              "cash",
+              "credit",
+              "cash_or_credit"
+            ],
+            "title": "Payment Type"
+          },
+          "trip_mode": {
+            "type": "string",
+            "enum": [
+              "round_trip",
+              "on_route"
+            ],
+            "title": "Trip Mode"
+          },
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "cheapest_overall",
+              "fastest_stop",
+              "best_value",
+              "on_my_route"
+            ],
+            "title": "Strategy"
+          },
+          "reference_station_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference Station Name"
+          },
+          "stations": {
+            "items": {
+              "$ref": "#/components/schemas/OfflineStation"
+            },
+            "type": "array",
+            "maxItems": 250,
+            "title": "Stations"
+          },
+          "index": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Index"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "generated_at",
+          "expires_at",
+          "context_id",
+          "fuel_type",
+          "gallons",
+          "payment_type",
+          "trip_mode",
+          "strategy",
+          "stations",
+          "index"
+        ],
+        "title": "OfflineSearchPack"
+      },
+      "OfflineStation": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "location": {
+            "$ref": "#/components/schemas/Point"
+          },
+          "price_per_gallon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Per Gallon"
+          },
+          "price_updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price Updated At"
+          },
+          "payment_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "cash",
+                  "credit",
+                  "unknown"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payment Type"
+          },
+          "membership_required": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Membership Required"
+          },
+          "total_cost": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Cost"
+          },
+          "extra_travel_minutes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extra Travel Minutes"
+          },
+          "additional_cost_vs_cheapest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Additional Cost Vs Cheapest"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "estimated_route": {
+            "type": "boolean",
+            "title": "Estimated Route",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "location",
+          "status"
+        ],
+        "title": "OfflineStation"
       },
       "PartCandidate": {
         "properties": {
@@ -5687,6 +6057,14 @@
             "description": "exclude_closed keeps unknown hours; require_open also excludes unknown hours.",
             "default": "exclude_closed"
           },
+          "comparison_station_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "title": "Comparison Station Ids"
+          },
           "origin": {
             "$ref": "#/components/schemas/Point"
           },
@@ -5959,6 +6337,14 @@
             "description": "exclude_closed keeps unknown hours; require_open also excludes unknown hours.",
             "default": "exclude_closed"
           },
+          "comparison_station_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "title": "Comparison Station Ids"
+          },
           "origin": {
             "$ref": "#/components/schemas/Point"
           },
@@ -6209,6 +6595,16 @@
             "type": "object",
             "title": "Leaderboards"
           },
+          "comparison_orderings": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Comparison Orderings"
+          },
           "vehicle": {
             "anyOf": [
               {
@@ -6232,6 +6628,26 @@
           "excluded_count"
         ],
         "title": "SearchResult"
+      },
+      "SmartOfflineRequest": {
+        "properties": {
+          "snapshot": {
+            "$ref": "#/components/schemas/SmartSnapshot-Input"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Signature"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "snapshot",
+          "signature"
+        ],
+        "title": "SmartOfflineRequest"
       },
       "SmartPriceRefresh": {
         "properties": {
@@ -6606,6 +7022,14 @@
             "title": "Opening Policy",
             "description": "exclude_closed keeps unknown hours; require_open also excludes unknown hours.",
             "default": "exclude_closed"
+          },
+          "comparison_station_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "title": "Comparison Station Ids"
           },
           "origin": {
             "$ref": "#/components/schemas/Point"
@@ -7058,6 +7482,67 @@
           "expires_at"
         ],
         "title": "SmartSnapshot"
+      },
+      "SmartStationAdd": {
+        "properties": {
+          "snapshot": {
+            "$ref": "#/components/schemas/SmartSnapshot-Input"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Signature"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 2,
+            "title": "Text"
+          },
+          "place_id": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Place Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "snapshot",
+          "signature",
+          "text",
+          "place_id"
+        ],
+        "title": "SmartStationAdd"
+      },
+      "SmartStationSearch": {
+        "properties": {
+          "snapshot": {
+            "$ref": "#/components/schemas/SmartSnapshot-Input"
+          },
+          "signature": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 64,
+            "title": "Signature"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 2,
+            "title": "Text"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "snapshot",
+          "signature",
+          "text"
+        ],
+        "title": "SmartStationSearch"
       },
       "SnapshotRoute": {
         "properties": {
@@ -7756,6 +8241,21 @@
           "source"
         ],
         "title": "Station"
+      },
+      "StationSearchResult": {
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/MapsWebStation"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "title": "Candidates"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "StationSearchResult"
       },
       "StrategyRecommendation": {
         "properties": {

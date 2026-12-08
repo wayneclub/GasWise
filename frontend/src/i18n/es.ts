@@ -1,6 +1,38 @@
 import type { MessageKey } from './en'
 
 export const es: Record<MessageKey, string> = {
+  'coverage.user_excluded': "Excluida en tus preferencias",
+  'offline.download': "Descargar búsqueda sin conexión",
+  'offline.saving': "Guardando…",
+  'offline.saved': "Búsqueda sin conexión guardada durante 24 horas.",
+  'offline.clear': "Borrar datos sin conexión",
+  'offline.unavailable': "Conéctate y descarga primero una zona para buscar sin conexión.",
+  'offline.context': "Datos guardados: {fuel} · {gallons} gal · {payment}. Costes y orden usan el punto de partida y ajustes de la descarga; precios y tráfico no están actualizados.",
+  'offline.difference': "Comparado con {name}: {amount} más en total.",
+  'offline.empty': "Sin coincidencias en la zona descargada. Conéctate para buscar otra zona.",
+  'offline.failed': "No se pudieron guardar los datos. Inténtalo de nuevo.",
+
+  'ui.loading': "Cargando…",
+  'network.panelFailed': "No se pudo cargar esta sección. Puedes usar otras pestañas o recargar para reintentar.",
+
+  'cache.offline': "Sin conexión: se muestran los últimos datos cargados. Los precios y el tráfico no se han actualizado.",
+  'stationSearch.title': "Buscar gasolineras",
+  'stationSearch.hint': "¿Falta una estación? Busca su nombre o dirección y añádela para comparar desde el mismo punto de partida.",
+  'stationSearch.placeholder': "p. ej. west covina costco gas station",
+  'stationSearch.search': "Buscar",
+  'stationSearch.searching': "Buscando…",
+  'stationSearch.add': "Añadir a la comparación",
+  'stationSearch.adding': "Añadiendo…",
+  'stationSearch.added': "Añadida",
+  'stationSearch.addedHint': "Añadida abajo con el mismo punto de partida y ajustes de repostaje.",
+  'stationSearch.empty': "No se encontraron gasolineras. Prueba una ciudad, marca o dirección.",
+  'stationSearch.error': "No se pudo cargar la estación. Se conserva la comparación actual. Inténtalo de nuevo.",
+  'stationSearch.expired': "Actualiza los precios cercanos y vuelve a buscar.",
+  'stationSearch.limit': "Puedes añadir hasta 5 estaciones por búsqueda. Busca otra zona para empezar de nuevo.",
+  'stationSearch.selectionExpired': "Este resultado ya no está disponible. Busca de nuevo.",
+  'stationSearch.needLocation': "Elige primero el punto de partida para comparar costes de viaje.",
+  'stationSearch.total': "Total {cost} · trayecto {time}",
+
   'stations.preferences': "Preferencias de estaciones",
   'stations.hint': "Se excluyen las marcas y estaciones seleccionadas. Las favoritas tienen prioridad si el coste y el tiempo son iguales.",
   'stations.brandSearch': "Buscar marcas",

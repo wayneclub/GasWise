@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react'
 import { Button } from '../../components/ui'
 import { type MessageKey, useI18n } from '../../i18n'
 import { LocationSearch } from '../setup/LocationSearch'
-import type { Origin } from '../../lib/session'
+import type { Origin } from '../../lib/geoTypes'
 import type { SessionError } from '../../lib/session'
 
 export function PickSkeleton({ label }: { label: string }) {

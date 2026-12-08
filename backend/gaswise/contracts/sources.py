@@ -29,6 +29,7 @@ MAPS_WEB_PAGE_SIZE = 20  # Places per website search response; a full page may o
 
 
 class MapsWebSearch(GooglePriceSearch):
+    restrict_radius: bool = True
     search_text: str = Field(default="gas stations", min_length=1, max_length=200)
     max_results: int = Field(default=20, ge=1, le=100)
     fuel_type: Literal["regular", "midgrade", "premium", "diesel"] = "regular"

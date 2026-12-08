@@ -1,6 +1,8 @@
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import {
   I18nContext,
+  type MessageKey,
+  type Vars,
   type Locale,
   getLoadedCatalog,
   isCatalogLoaded,
@@ -34,7 +36,7 @@ export function I18nProvider({ locale, children }: { locale: Locale; children: R
 
   const value = useMemo(() => {
     const catalog = getLoadedCatalog(activeCatalogLocale === locale ? locale : 'en')
-    const t = (key: any, vars?: any) => {
+    const t = (key: MessageKey, vars?: Vars) => {
       const template = catalog[key] ?? getLoadedCatalog('en')[key]
       return vars ? template.replace(/\{(\w+)\}/g, (match: string, name: string) => (name in vars ? String(vars[name]) : match)) : template
     }

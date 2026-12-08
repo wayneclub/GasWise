@@ -52,6 +52,8 @@ class RankOptions(Model):
 
 
 class Search(RankOptions):
+    # Explicit comparisons bypass only the discovery radius, never price or eligibility checks.
+    comparison_station_ids: list[str] = Field(default_factory=list, max_length=5)
     origin: Point
     destination: Point | None = None
     trip_mode: Literal["round_trip", "on_route"] = "round_trip"
@@ -176,6 +178,7 @@ class SearchResult(Model):
     decision: "Decision | None" = None
     recommendations: dict[str, StrategyRecommendation] = Field(default_factory=dict)
     leaderboards: dict[str, list[RankedStation]] = Field(default_factory=dict)
+    comparison_orderings: dict[str, list[str]] = Field(default_factory=dict)
     vehicle: VehicleProfile | None = None
 
 

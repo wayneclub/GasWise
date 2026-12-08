@@ -1,5 +1,5 @@
 import type { SmartResult } from '../api/types'
-import type { Origin } from './session'
+import type { Origin } from './geoTypes'
 
 const KEY = 'gaswise.fuel-session.v1'
 const MAX_AGE = 30 * 60 * 1000

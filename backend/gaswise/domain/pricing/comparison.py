@@ -42,7 +42,8 @@ def ineligible(station: Station, query: Search, now: datetime) -> str | None:
         return "price_outlier_suspected"
     if station.fuel_type != query.fuel_type:
         return "wrong_fuel_type"
-    if distance_meters(query.origin, station.location) > search_limit_meters(query):
+    station_key = station.canonical_id or f"{station.source}:{station.id}"
+    if station_key not in query.comparison_station_ids and distance_meters(query.origin, station.location) > search_limit_meters(query):
         return "outside_search_radius"
     if station.membership_required and station.membership_required not in query.memberships:
         return "membership_required"

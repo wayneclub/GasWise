@@ -14,12 +14,17 @@ function rows(): RankedStation[] {
     return row as unknown as RankedStation
   })
 }
+function backendOrderings(data: RankedStation[]) {
+  const keys = data.map(row => row.price_comparison?.station_key ?? row.station.canonical_id ?? `${row.station.source}:${row.station.id}`)
+  return { cost: [keys[0], keys[2], keys[1]], time: [keys[1], keys[0], keys[2]], price: [keys[2], keys[0], keys[1]] }
+}
 function bodyRows() {
   return [...screen.getByRole('table').querySelectorAll('tbody tr')]
 }
 
 it('opens with distinct money, time and pump-price winners and explicit comparison differences', () => {
-  render(<StationList rows={rows()} />)
+  const data = rows()
+  render(<StationList rows={data} orderings={backendOrderings(data)} />)
   expect(screen.getByRole('button', { name: 'Compare 3 stations' })).toHaveAttribute('aria-expanded', 'true')
   const [cheapest, pump, quick] = bodyRows()
   expect(within(cheapest as HTMLElement).getByText('Lowest total')).toBeInTheDocument()
@@ -30,11 +35,11 @@ it('opens with distinct money, time and pump-price winners and explicit comparis
   expect(screen.getByText(/after cashback; time excluded/)).toBeInTheDocument()
 })
 
-it('sorts locally using the reusable custom selector without fetching or mutating input', () => {
+it('selects authoritative backend orderings without fetching, reranking or mutating input', () => {
   const data = rows()
   const before = structuredClone(data)
   const fetch = vi.spyOn(globalThis, 'fetch')
-  render(<StationList rows={data} />)
+  render(<StationList rows={data} orderings={backendOrderings(data)} />)
   fireEvent.click(screen.getByRole('button', { name: 'Sort stations' }))
   fireEvent.click(screen.getByRole('option', { name: 'Quickest first' }))
   expect(bodyRows()[0]).toHaveTextContent('Quick stop')
@@ -76,7 +81,7 @@ it('does not turn missing or invalid values into free fuel, instant travel or wi
   expect(missing).not.toHaveTextContent('Quickest')
   expect(missing).not.toHaveTextContent('$0.00')
   expect(missing).not.toHaveTextContent('NaN')
-  expect(bodyRows().at(-1)).toBe(missing)
+  expect(bodyRows()[0]).toBe(missing) // No client-side ranking when backend ordering metadata is absent.
 })
 
 it('shows real zero costs instead of treating them as missing', () => {
@@ -124,4 +129,13 @@ it('caps the initial comparison, retains hidden-row baselines, supports more and
 it('does not show a comparison with fewer than two candidates', () => {
   render(<StationList rows={rows().slice(0, 1)} />)
   expect(screen.queryByRole('table')).not.toBeInTheDocument()
+})
+
+
+it('honors backend ordering even if it differs from a local numeric sort', () => {
+  const data = rows()
+  const orderings = backendOrderings(data)
+  orderings.cost = [orderings.cost[2], orderings.cost[0], orderings.cost[1]]
+  render(<StationList rows={data} orderings={orderings} />)
+  expect(bodyRows()[0]).toHaveTextContent('Quick stop')
 })

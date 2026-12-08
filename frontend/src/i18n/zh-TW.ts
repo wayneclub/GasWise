@@ -1,6 +1,38 @@
 import type { MessageKey } from './en'
 
 export const zhTW: Record<MessageKey, string> = {
+  'coverage.user_excluded': "已在加油站偏好中排除",
+  'offline.download': "下載離線搜尋",
+  'offline.saving': "儲存中…",
+  'offline.saved': "已儲存離線搜尋資料，可保留 24 小時。",
+  'offline.clear': "移除離線資料",
+  'offline.unavailable': "請先連線下載地區資料，再使用離線搜尋。",
+  'offline.context': "離線資料：{fuel} · {gallons} 加侖 · {payment}。費用與排序沿用下載時的出發點及設定，油價與路況非即時。",
+  'offline.difference': "與 {name} 相比，總花費多 {amount}。",
+  'offline.empty': "已下載地區中沒有符合的站點，搜尋其他地區需連線。",
+  'offline.failed': "無法儲存離線資料，請重試。",
+
+  'ui.loading': "載入中…",
+  'network.panelFailed': "此區塊暫時無法載入。可切換其他分頁，或重新載入再試。",
+
+  'cache.offline': "目前離線，顯示上次取得的資料；油價與路況尚未更新。",
+  'stationSearch.title': "搜尋加油站",
+  'stationSearch.hint': "排行榜沒有想比較的站點？搜尋站名或地址，加入後沿用目前出發點與加油設定一起比較。",
+  'stationSearch.placeholder': "例如 west covina costco gas station",
+  'stationSearch.search': "搜尋",
+  'stationSearch.searching': "搜尋中…",
+  'stationSearch.add': "加入比較",
+  'stationSearch.adding': "加入中…",
+  'stationSearch.added': "已加入比較",
+  'stationSearch.addedHint': "已加入下方比較，費用與車程均沿用目前出發點及加油設定。",
+  'stationSearch.empty': "找不到加油站，請試試城市、品牌或完整地址。",
+  'stationSearch.error': "暫時無法取得站點資料，目前比較結果已保留，請重試。",
+  'stationSearch.expired': "請先更新附近油價，再重新搜尋。",
+  'stationSearch.limit': "每次附近搜尋最多加入 5 個站點；重新搜尋地區即可重設。",
+  'stationSearch.selectionExpired': "此搜尋結果已失效，請重新搜尋。",
+  'stationSearch.needLocation': "請先選擇出發點，才能比較車程與費用。",
+  'stationSearch.total': "總花費 {cost} · 車程 {time}",
+
   'stations.preferences': "加油站偏好",
   'stations.hint': "排除的品牌與站點不列入推薦；費用與車程相同時，優先選擇偏好品牌。",
   'stations.brandSearch': "搜尋品牌",
