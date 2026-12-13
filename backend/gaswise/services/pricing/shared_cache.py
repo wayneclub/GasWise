@@ -12,14 +12,12 @@ from pydantic import TypeAdapter
 from gaswise.contracts.common import Station
 from gaswise.contracts.sources import GasBuddyPrices, MapsWebPrices
 from gaswise.domain.ports import ProviderError
-from gaswise.domain.pricing.cache_policy import prune_quotes
-from gaswise.domain.pricing.collection_errors import safe_failure_code
-from gaswise.domain.pricing.shared_cache import (
-    PricingCacheStore,
-    acquisition_purpose,
-    background_acquisition,
-    mandatory_acquisition,
+from gaswise.domain.pricing.acquisition_context import (
+    acquisition,
 )
+from gaswise.domain.pricing.cache_policy import prune_quotes
+from gaswise.domain.pricing.cache_port import PricingCacheStore
+from gaswise.domain.pricing.collection_errors import safe_failure_code
 
 CODECS = {"gasbuddy": GasBuddyPrices, "maps": MapsWebPrices, "waze": TypeAdapter(list[Station])}
 logger = logging.getLogger(__name__)
@@ -159,18 +157,12 @@ class SharedPricingCache:
     async def _background(self, source, key, owner, operation):
         # Tasks inherit the foreground caller's context. Revalidation is optional
         # background work and must not consume foreground or reserved allowance.
-        background_token = background_acquisition.set(True)
-        mandatory_token = mandatory_acquisition.set(False)
-        purpose_token = acquisition_purpose.set("revalidation")
-        try:
-            await self._load(source, key, owner, operation)
-        except Exception:
-            # Log no URLs, DSNs, cookies, payloads or caller coordinates.
-            logger.warning("Shared public pricing refresh deferred for %s", source)
-        finally:
-            acquisition_purpose.reset(purpose_token)
-            mandatory_acquisition.reset(mandatory_token)
-            background_acquisition.reset(background_token)
+        with acquisition(background=True, mandatory=False, purpose="revalidation"):
+            try:
+                await self._load(source, key, owner, operation)
+            except Exception:
+                # Log no URLs, DSNs, cookies, payloads or caller coordinates.
+                logger.warning("Shared public pricing refresh deferred for %s", source)
 
     async def budget_state(self, source):
         return await self._db("budget_state", source)

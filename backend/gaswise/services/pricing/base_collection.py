@@ -11,16 +11,12 @@ from time import monotonic
 from gaswise.contracts.common import Point
 from gaswise.contracts.sources import GasBuddySearch, GooglePriceSearch, MapsWebSearch
 from gaswise.domain.ports import ProviderError
+from gaswise.domain.pricing.acquisition_context import (
+    acquisition,
+)
 from gaswise.domain.pricing.batch_coverage import requested_radii, run_metrics
 from gaswise.domain.pricing.collection_bases import BASE_CATALOG, BASES
 from gaswise.domain.pricing.collection_errors import safe_failure_code
-from gaswise.domain.pricing.shared_cache import (
-    acquisition_purpose,
-    background_acquisition,
-    collection_attempt,
-    collection_egress_key,
-    mandatory_acquisition,
-)
 from gaswise.services.pricing.discovery import shared_viewport
 
 logger = logging.getLogger(__name__)
@@ -143,48 +139,42 @@ class BaseCollection:
         completed = False
         interruption = "interrupted"
         attempt = {}
-        attempt_token = collection_attempt.set(attempt)
-        token = background_acquisition.set(True)
-        purpose_token = acquisition_purpose.set("hotspot" if coverage_station_id else "city")
-        egress_token = collection_egress_key.set(job.id)
-        mandatory_token = mandatory_acquisition.set(job.base == "la")
         try:
-            if self._over_budget(job.source, await self.cache.budget_state(job.source)):
-                await self.cache._db("finish_base_job", job.id, owner, 900, "source_budget_deferred", 0, 0, dict(attempt))
-                completed = True
-                return False
+            purpose = "hotspot" if coverage_station_id else "city"
+            with acquisition(attempt=attempt, background=True, purpose=purpose, egress_key=job.id,
+                             mandatory=job.base == "la"):
+                try:
+                    if self._over_budget(job.source, await self.cache.budget_state(job.source)):
+                        await self.cache._db("finish_base_job", job.id, owner, 900, "source_budget_deferred", 0, 0, dict(attempt))
+                        completed = True
+                        return False
 
-            quotes = await self._fetch(job)
-            attempt.update(run_metrics(quotes))
-            attempt["new_canonical_count"] = await self.cache._db(
-                "new_collection_canonical_count", job.id, attempt.pop("station_keys")
-            )
-            if coverage_station_id and not await self.cache._db("hotspot_covered", coverage_station_id, job.fuel):
-                await self.cache._db("finish_base_job", job.id, owner, 3600, "coverage_missing",
-                                     len(quotes), len({quote.id for quote in quotes}), dict(attempt))
-                completed = True
-                return False
-            await self.cache._db("finish_base_job", job.id, owner, 60 if coverage_station_id else self.interval, None,
-                                 len(quotes), len({quote.id for quote in quotes}), dict(attempt))
-            completed = True
-            return True
-        except asyncio.CancelledError:
-            # Only service shutdown (e.g. a deploy restart) cancels the collector:
-            # retry soon without counting it as a source failure or alerting.
-            interruption = "service_shutdown"
-            raise
-        except Exception as error:
-            delay, reason = self._failure_outcome(job.source, error, attempt)
-            await self.cache._db("finish_base_job", job.id, owner, delay, reason, 0, 0, dict(attempt))
-            completed = True
-            logger.warning("Fixed base collection deferred for %s", job.id)
-            return False
+                    quotes = await self._fetch(job)
+                    attempt.update(run_metrics(quotes))
+                    attempt["new_canonical_count"] = await self.cache._db(
+                        "new_collection_canonical_count", job.id, attempt.pop("station_keys")
+                    )
+                    if coverage_station_id and not await self.cache._db("hotspot_covered", coverage_station_id, job.fuel):
+                        await self.cache._db("finish_base_job", job.id, owner, 3600, "coverage_missing",
+                                             len(quotes), len({quote.id for quote in quotes}), dict(attempt))
+                        completed = True
+                        return False
+                    await self.cache._db("finish_base_job", job.id, owner, 60 if coverage_station_id else self.interval, None,
+                                         len(quotes), len({quote.id for quote in quotes}), dict(attempt))
+                    completed = True
+                    return True
+                except asyncio.CancelledError:
+                    # Only service shutdown (e.g. a deploy restart) cancels the collector:
+                    # retry soon without counting it as a source failure or alerting.
+                    interruption = "service_shutdown"
+                    raise
+                except Exception as error:
+                    delay, reason = self._failure_outcome(job.source, error, attempt)
+                    await self.cache._db("finish_base_job", job.id, owner, delay, reason, 0, 0, dict(attempt))
+                    completed = True
+                    logger.warning("Fixed base collection deferred for %s", job.id)
+                    return False
         finally:
-            collection_attempt.reset(attempt_token)
-            acquisition_purpose.reset(purpose_token)
-            background_acquisition.reset(token)
-            collection_egress_key.reset(egress_token)
-            mandatory_acquisition.reset(mandatory_token)
             if not completed:
                 try:
                     await self.cache._db("finish_base_job", job.id, owner, 60, interruption, 0, 0, dict(attempt))

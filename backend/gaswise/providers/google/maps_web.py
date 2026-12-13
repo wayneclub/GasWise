@@ -21,8 +21,8 @@ import httpx
 from gaswise.contracts.common import Point, Station
 from gaswise.contracts.sources import MAPS_WEB_PAGE_SIZE, MapsWebPrices, MapsWebSearch, MapsWebStation
 from gaswise.domain.ports import ProviderError
+from gaswise.domain.pricing.acquisition_context import collection_attempt
 from gaswise.domain.pricing.identity import membership_for_name
-from gaswise.domain.pricing.shared_cache import collection_attempt
 from gaswise.providers.google.session_renewal import renew_session
 from gaswise.providers.http.batch_transport import source_request
 from gaswise.providers.http.egress_pool import _selection, quarantine_lane

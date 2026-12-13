@@ -6,7 +6,7 @@ from email.utils import parsedate_to_datetime
 from time import monotonic
 
 from gaswise.domain.ports import ProviderError
-from gaswise.domain.pricing.shared_cache import (
+from gaswise.domain.pricing.acquisition_context import (
     acquisition_purpose,
     background_acquisition,
     collection_attempt,

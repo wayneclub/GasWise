@@ -6,7 +6,7 @@ import pytest
 from gaswise.contracts.common import Point
 from gaswise.contracts.sources import GooglePriceSearch, MapsWebSearch
 from gaswise.domain.ports import ProviderError
-from gaswise.domain.pricing.shared_cache import background_acquisition, collection_attempt
+from gaswise.domain.pricing.acquisition_context import background_acquisition, collection_attempt
 from gaswise.providers.google.maps_web import MapsWebProvider
 from gaswise.providers.storage.request_budget import RequestBudget
 from gaswise.providers.waze.provider import WazeProvider
@@ -145,7 +145,7 @@ async def test_retry_cannot_bypass_exhausted_shared_budget(tmp_path, monkeypatch
 
 
 async def test_retry_stays_on_original_lane_even_if_health_changes(tmp_path):
-    from gaswise.domain.pricing.shared_cache import collection_egress_key
+    from gaswise.domain.pricing.acquisition_context import collection_egress_key
     from gaswise.providers.http.batch_transport import source_request
     from gaswise.providers.http.egress_pool import PooledHTTPClient
 

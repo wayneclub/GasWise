@@ -18,7 +18,7 @@ from pathlib import Path
 import httpx
 
 from gaswise.domain.ports import ProviderError
-from gaswise.domain.pricing.shared_cache import collection_attempt, collection_egress_key
+from gaswise.domain.pricing.acquisition_context import collection_attempt, collection_egress_key
 from gaswise.providers.gasbuddy.http_session import GasBuddyHTTPSession
 from gaswise.providers.http.curl_client import CurlHTTPClient
 

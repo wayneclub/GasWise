@@ -15,8 +15,8 @@ from gaswise.contracts.common import Point
 from gaswise.contracts.search import Search
 from gaswise.contracts.sources import gasbuddy_variables
 from gaswise.domain.ports import ProviderError
+from gaswise.domain.pricing.acquisition_context import background_acquisition, collection_attempt
 from gaswise.domain.pricing.comparison import distance_meters
-from gaswise.domain.pricing.shared_cache import background_acquisition, collection_attempt
 from gaswise.providers.gasbuddy.web import PRICE_QUERY
 
 LANDING = "https://www.gasbuddy.com/"

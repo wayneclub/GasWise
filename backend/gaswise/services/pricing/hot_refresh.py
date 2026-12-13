@@ -8,7 +8,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from time import monotonic
 
-from gaswise.domain.pricing.shared_cache import background_acquisition
+from gaswise.domain.pricing.acquisition_context import acquisition
 
 logger = logging.getLogger(__name__)
 
@@ -119,14 +119,12 @@ class HotQueryRefresh:
                 pace.not_before = self.clock() + (self.interval * 2 ** pace.failures if pace.failures else 0)
                 return value
 
-            token = background_acquisition.set(True)
-            try:
-                await self.cache.get(query.source, query.raw_key, load)
-            except Exception:
-                if not invoked:
-                    self._failed(query.source)
-            finally:
-                background_acquisition.reset(token)
+            with acquisition(background=True):
+                try:
+                    await self.cache.get(query.source, query.raw_key, load)
+                except Exception:
+                    if not invoked:
+                        self._failed(query.source)
             return True
         return False
 

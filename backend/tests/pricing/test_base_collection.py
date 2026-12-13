@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from gaswise.contracts.sources import GasBuddySearch
-from gaswise.domain.pricing.shared_cache import background_acquisition
+from gaswise.domain.pricing.acquisition_context import background_acquisition
 from gaswise.services.pricing.base_collection import BaseCollection, collection_jobs
 
 

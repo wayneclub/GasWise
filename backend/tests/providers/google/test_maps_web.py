@@ -505,7 +505,7 @@ async def test_maps_web_accounts_redirect_classified_as_session_rejected(tmp_pat
 
 
 async def test_maps_web_pool_fails_over_on_challenge_and_succeeds(tmp_path):
-    from gaswise.domain.pricing.shared_cache import collection_egress_key
+    from gaswise.domain.pricing.acquisition_context import collection_egress_key
     from gaswise.providers.http.egress_pool import PooledHTTPClient, lane_index
 
     row = record()

@@ -123,7 +123,7 @@ async def test_source_pressure_defers_without_io_and_other_source_can_proceed():
 
 
 async def test_background_operation_inherits_context_and_backoff_recovers_gradually():
-    from gaswise.domain.pricing.shared_cache import background_acquisition
+    from gaswise.domain.pricing.acquisition_context import background_acquisition
 
     now = [0]
     cache = Cache()
@@ -179,7 +179,7 @@ async def test_daily_budget_stops_background_updates():
 
 
 async def test_stale_shared_refresh_inherits_background_budget_after_step_returns():
-    from gaswise.domain.pricing.shared_cache import background_acquisition
+    from gaswise.domain.pricing.acquisition_context import background_acquisition
     from gaswise.services.pricing.shared_cache import SharedPricingCache
     from tests.pricing.test_shared_cache import Store
 
@@ -212,7 +212,7 @@ async def test_stale_shared_refresh_inherits_background_budget_after_step_return
 
 
 async def test_waiting_background_gasbuddy_does_not_occupy_foreground_source_slot():
-    from gaswise.domain.pricing.shared_cache import background_acquisition
+    from gaswise.domain.pricing.acquisition_context import background_acquisition
     from gaswise.services.pricing.smart import SmartService
 
     class Cache:

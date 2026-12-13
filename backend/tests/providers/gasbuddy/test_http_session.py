@@ -263,7 +263,7 @@ async def test_coordinate_search_places_quotes_and_stops_paging_past_the_radius(
 
 async def test_background_three_pages_resume_cursor_next_window_and_keep_foreground_session_free():
     from gaswise.contracts.sources import GasBuddySearch
-    from gaswise.domain.pricing.shared_cache import background_acquisition
+    from gaswise.domain.pricing.acquisition_context import background_acquisition
     from gaswise.providers.storage.request_budget import RequestBudget
 
     now, sleeps, cursors, clients = [0], [], [], []

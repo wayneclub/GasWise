@@ -1,19 +1,8 @@
 """Public pricing-cache port. No visitor identities, routes or session credentials."""
 
-from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
-
-collection_attempt = ContextVar("collection_attempt", default=None)
-
-collection_egress_key = ContextVar("collection_egress_key", default="foreground")
-
-mandatory_acquisition = ContextVar("mandatory_pricing_acquisition", default=False)
-
-acquisition_purpose = ContextVar("pricing_acquisition_purpose", default="demand")
-
-background_acquisition = ContextVar("background_pricing_acquisition", default=False)
 
 
 @dataclass

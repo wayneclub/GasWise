@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 import pytest
 
 from gaswise.domain.ports import ProviderError
-from gaswise.domain.pricing.shared_cache import CachedQuery
+from gaswise.domain.pricing.cache_port import CachedQuery
 from gaswise.services.pricing.shared_cache import SharedPricingCache
 
 
@@ -97,7 +97,7 @@ async def test_fixed_collection_waits_for_stale_refresh_before_completion():
 
 
 async def test_stale_foreground_read_refresh_uses_background_budget_and_restores_context():
-    from gaswise.domain.pricing.shared_cache import background_acquisition, mandatory_acquisition
+    from gaswise.domain.pricing.acquisition_context import background_acquisition, mandatory_acquisition
     from gaswise.providers.storage.request_budget import RequestBudget
 
     class BudgetStore:

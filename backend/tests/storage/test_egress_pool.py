@@ -4,8 +4,8 @@ import httpx
 import pytest
 
 from gaswise.domain.ports import ProviderError
+from gaswise.domain.pricing.acquisition_context import collection_egress_key
 from gaswise.domain.pricing.collection_errors import safe_failure_code
-from gaswise.domain.pricing.shared_cache import collection_egress_key
 from gaswise.providers.http.egress_pool import PooledGasBuddySession, PooledHTTPClient, lane_index
 
 

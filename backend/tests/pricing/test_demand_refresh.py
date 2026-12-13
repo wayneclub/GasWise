@@ -6,7 +6,7 @@ import pytest
 
 from gaswise.contracts.common import Point
 from gaswise.contracts.sources import GooglePriceSearch
-from gaswise.domain.pricing.shared_cache import background_acquisition
+from gaswise.domain.pricing.acquisition_context import background_acquisition
 from gaswise.services.pricing.demand_refresh import DemandQueryRefresh
 
 

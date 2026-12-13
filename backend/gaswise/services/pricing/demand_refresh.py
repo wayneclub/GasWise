@@ -8,9 +8,12 @@ from time import monotonic
 
 from gaswise.contracts.sources import GasBuddySearch, GooglePriceSearch, MapsWebSearch
 from gaswise.domain.ports import ProviderError
+from gaswise.domain.pricing.acquisition_context import (
+    acquisition,
+    background_acquisition,
+)
 from gaswise.domain.pricing.background_policy import optional_allowance, warming_interval
 from gaswise.domain.pricing.collection_errors import safe_failure_code
-from gaswise.domain.pricing.shared_cache import acquisition_purpose, background_acquisition
 from gaswise.services.pricing.hot_refresh import SourcePace
 
 logger = logging.getLogger(__name__)
@@ -79,47 +82,45 @@ class DemandQueryRefresh:
         pace = self.paces[source]
         error = None
         daily, cost, delay = self.daily_limit, job.get("request_cost", 1), self.interval
-        token = background_acquisition.set(True)
-        purpose_token = acquisition_purpose.set("demand")
         try:
-            plan = await self.cache._db("warming_plan", source)
-            daily = (await self.cache.budget_state(source)).get("daily_limit") or self.daily_limit
-            delay = warming_interval(self.interval, cost, plan["request_cost"], daily)
-            query = QUERY_MODELS[source].model_validate_json(query_payload(source, job["raw_key"]))
+            with acquisition(background=True, purpose="demand"):
+                try:
+                    plan = await self.cache._db("warming_plan", source)
+                    daily = (await self.cache.budget_state(source)).get("daily_limit") or self.daily_limit
+                    delay = warming_interval(self.interval, cost, plan["request_cost"], daily)
+                    query = QUERY_MODELS[source].model_validate_json(query_payload(source, job["raw_key"]))
 
-            async def load():
-                slot = self.service.gate.background_gasbuddy_slot if source == "gasbuddy" else self.service.gate.source_slots[source]
-                async with slot:
-                    provider = self.provider(source)
-                    if source == "waze" and job["raw_key"].startswith("waze:all-fuels-v1:"):
-                        value = await provider.stations(query, all_fuels=True)
-                    else:
-                        value = await (provider.stations(query) if source == "waze" else provider.prices(query))
-                pace.loads += 1
-                return value
+                    async def load():
+                        slot = self.service.gate.background_gasbuddy_slot if source == "gasbuddy" else self.service.gate.source_slots[source]
+                        async with slot:
+                            provider = self.provider(source)
+                            if source == "waze" and job["raw_key"].startswith("waze:all-fuels-v1:"):
+                                value = await provider.stations(query, all_fuels=True)
+                            else:
+                                value = await (provider.stations(query) if source == "waze" else provider.prices(query))
+                        pace.loads += 1
+                        return value
 
-            # Bounded below the five-minute job lease. The shared cache also owns
-            # its cross-process source lease and renews it during upstream I/O.
-            async with asyncio.timeout(180):
-                await self.cache.get(source, job["raw_key"], load, wait_refresh=True)
-            pace.failures = max(0, pace.failures - 1)
-        except asyncio.CancelledError:
-            error, delay = "service_shutdown", 60
-            raise
-        except Exception as caught:
-            if isinstance(caught, ProviderError) and any(str(caught).endswith(suffix) for suffix in (
-                    "budget_exhausted", "budget_reserved", "refresh_pending")):
-                error, delay = "source_budget_deferred", 60
-                return False
-            error = safe_failure_code(caught)
-            pace.failures = min(5, pace.failures + 1)
-            pace.errors += 1
-            delay = min(21600, self.interval * 2 ** pace.failures)
-            pace.not_before = self.clock() + delay
-            logger.warning("Demand pricing refresh deferred for %s", source)
+                    # Bounded below the five-minute job lease. The shared cache also owns
+                    # its cross-process source lease and renews it during upstream I/O.
+                    async with asyncio.timeout(180):
+                        await self.cache.get(source, job["raw_key"], load, wait_refresh=True)
+                    pace.failures = max(0, pace.failures - 1)
+                except asyncio.CancelledError:
+                    error, delay = "service_shutdown", 60
+                    raise
+                except Exception as caught:
+                    if isinstance(caught, ProviderError) and any(str(caught).endswith(suffix) for suffix in (
+                            "budget_exhausted", "budget_reserved", "refresh_pending")):
+                        error, delay = "source_budget_deferred", 60
+                        return False
+                    error = safe_failure_code(caught)
+                    pace.failures = min(5, pace.failures + 1)
+                    pace.errors += 1
+                    delay = min(21600, self.interval * 2 ** pace.failures)
+                    pace.not_before = self.clock() + delay
+                    logger.warning("Demand pricing refresh deferred for %s", source)
         finally:
-            acquisition_purpose.reset(purpose_token)
-            background_acquisition.reset(token)
             # Finishing a background job deliberately does not touch request time
             # or retention. Only a new foreground observation renews those.
             await self.cache._db("finish_warm_query", job["key"], owner, delay, error)

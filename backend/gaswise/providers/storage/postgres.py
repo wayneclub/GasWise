@@ -13,8 +13,8 @@ from gaswise.domain.ports import ProviderError
 from gaswise.domain.pricing.alerts import purchase_condition_key
 from gaswise.domain.pricing.background_policy import optional_allowance
 from gaswise.domain.pricing.cache_policy import prune_quotes, public_quotes, quote_expiry
+from gaswise.domain.pricing.cache_port import CachedQuery
 from gaswise.domain.pricing.daily_ramp import reviewed_limit
-from gaswise.domain.pricing.shared_cache import CachedQuery
 from gaswise.providers.storage.collection_events import CollectionEvents
 from gaswise.providers.storage.hotspot_coverage import HotspotCoverage
 from gaswise.providers.storage.inventory import StationInventory

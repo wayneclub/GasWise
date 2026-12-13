@@ -6,7 +6,7 @@ import copy
 import hashlib
 
 from gaswise.domain.ports import ProviderError, ProviderUnavailableError
-from gaswise.domain.pricing.shared_cache import background_acquisition
+from gaswise.domain.pricing.acquisition_context import background_acquisition
 from gaswise.services.pricing.cache import TTLCache
 from gaswise.services.pricing.circuit_breaker import CircuitBreakerRegistry
 

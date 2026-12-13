@@ -41,7 +41,7 @@ async def test_budget_database_failure_does_not_allow_unbudgeted_network_access(
 
 
 async def test_background_http_requests_use_separate_shared_allowance():
-    from gaswise.domain.pricing.shared_cache import background_acquisition
+    from gaswise.domain.pricing.acquisition_context import background_acquisition
 
     class Store:
         calls = []
@@ -62,7 +62,7 @@ async def test_background_http_requests_use_separate_shared_allowance():
 
 
 async def test_background_minute_wait_does_not_retry_daily_limit_or_foreground():
-    from gaswise.domain.pricing.shared_cache import background_acquisition
+    from gaswise.domain.pricing.acquisition_context import background_acquisition
 
     class Store:
         error = "gasbuddy_background_budget_exhausted"
@@ -102,7 +102,7 @@ async def test_background_minute_wait_does_not_retry_daily_limit_or_foreground()
 
 
 async def test_background_wait_has_deadline_and_respects_shared_cooldown():
-    from gaswise.domain.pricing.shared_cache import background_acquisition
+    from gaswise.domain.pricing.acquisition_context import background_acquisition
 
     class Store:
         blocked = 0

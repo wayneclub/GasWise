@@ -5,8 +5,10 @@ import logging
 import uuid
 
 from gaswise.contracts.sources import MapsWebSearch
+from gaswise.domain.pricing.acquisition_context import (
+    acquisition,
+)
 from gaswise.domain.pricing.background_policy import optional_allowance
-from gaswise.domain.pricing.shared_cache import acquisition_purpose, background_acquisition
 
 logger = logging.getLogger(__name__)
 
@@ -26,21 +28,18 @@ class InventoryPatrol:
         job = await self.cache._db('claim_inventory_patrol', owner)
         if job is None:
             return False
-        token = background_acquisition.set(True)
-        purpose = acquisition_purpose.set('demand')
         success = False
         try:
-            query = MapsWebSearch.model_validate(json.loads(job['descriptor']) if isinstance(job['descriptor'],str) else job['descriptor'])
-            async def load():
-                async with self.service.gate.source_slots['maps']:
-                    return await self.service.maps_web.prices(query)
-            async with asyncio.timeout(60):
-                await self.cache.get('maps','maps:'+query.model_dump_json(),load,wait_refresh=True)
-            success = True
-            return True
+            with acquisition(background=True, purpose='demand'):
+                query = MapsWebSearch.model_validate(json.loads(job['descriptor']) if isinstance(job['descriptor'],str) else job['descriptor'])
+                async def load():
+                    async with self.service.gate.source_slots['maps']:
+                        return await self.service.maps_web.prices(query)
+                async with asyncio.timeout(60):
+                    await self.cache.get('maps','maps:'+query.model_dump_json(),load,wait_refresh=True)
+                success = True
+                return True
         finally:
-            acquisition_purpose.reset(purpose)
-            background_acquisition.reset(token)
             await self.cache._db('finish_inventory_patrol', job, owner, success)
 
     async def run(self):

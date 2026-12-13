@@ -8,7 +8,7 @@ import logging
 
 import httpx
 
-from gaswise.domain.pricing.shared_cache import background_acquisition, collection_attempt
+from gaswise.domain.pricing.acquisition_context import background_acquisition, collection_attempt
 
 logger = logging.getLogger(__name__)
 TRANSIENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadError,

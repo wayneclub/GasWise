@@ -132,7 +132,7 @@ def test_lane_success_rate_excludes_internal_deferrals():
 async def test_attempt_trace_is_shared_with_child_tasks_but_reset_between_jobs():
     import asyncio
 
-    from gaswise.domain.pricing.shared_cache import collection_attempt
+    from gaswise.domain.pricing.acquisition_context import collection_attempt
     trace = {}
     token = collection_attempt.set(trace)
     try:
