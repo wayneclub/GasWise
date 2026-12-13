@@ -100,6 +100,22 @@ def search_body(lat, lon, radius, limit, venue_id=None):
     return b"ProtoBase64," + base64.b64encode(envelope) + b"\n"
 
 
+class V:
+    """Observed Waze venue protobuf field numbers (undocumented; keep them all here)."""
+
+    NAME, DESCRIPTION, LOCATION, SERVICES = 104, 106, 109, 110
+    HOUSE_NUMBER, STREET, CITY, STATE, COUNTRY, POSTAL_CODE = 113, 114, 115, 116, 117, 119
+    PHONE, WEBSITE, BRAND, HOURS, CURRENCY, PRODUCTS, VENUE_ID = 120, 124, 125, 132, 149, 150, 152
+    GOOGLE, TIMEZONE = 174, 176
+    LNG, LAT = 300, 301
+    HOURS_FROM, HOURS_TO, HOURS_DAYS = 801, 802, 803
+    PRODUCT_FUEL, PRODUCT_UPDATED_MS, PRODUCT_UPDATED_BY, PRODUCT_PRICE = 1, 2, 3, 4
+    GOOGLE_PRICE_LEVEL, GOOGLE_RATING, GOOGLE_STATUS, GOOGLE_EXCEPTIONAL_DAYS, GOOGLE_PRICE_SYMBOL = 1, 2, 3, 5, 6
+
+
+GOOGLE_BUSINESS_STATUS = {1: "operational", 2: "temporarily_closed", 3: "permanently_closed"}
+
+
 def parse_stations(payload):
     stations = []
     for envelope in decode(payload).get(1001, []):
@@ -110,100 +126,119 @@ def parse_stations(payload):
         for response in commands.get(2742, []):
             for result in decode(response).get(1, []):
                 venue_data = first(decode(result), 1)
-                if venue_data is None:
-                    continue
-                venue = decode(venue_data)
-                location = decode(first(venue, 109, b""))
-                brand = text(venue, 125) or text(venue, 104)
-                service_ids = [v.decode("utf-8", errors="replace") for v in venue.get(110, [])]
-                hours = []
-                for raw_hours in venue.get(132, []):
-                    h = decode(raw_hours)
-                    days = [d for d in h.get(803, []) if isinstance(d, int) and 0 <= d <= 6]
-                    start, end = text(h, 801), text(h, 802)
-                    hours.append(
-                        {
-                            "days": days,
-                            "day_names": [DAY_NAMES[d] for d in days],
-                            "from": start,
-                            "to": end,
-                            "is_24_hours": start == end == "00:00",
-                        }
-                    )
-                zone = text(venue, 176) or None
-                zone_basis = "source" if zone else None
-                if not zone and california_region(text(venue, 117), text(venue, 116), text(venue, 119)):
-                    zone, zone_basis = "America/Los_Angeles", "california_region"
-                google = decode(first(venue, 174, b""))
-                rating = decode(first(google, 2, b""))
-                business_status = {1: "operational", 2: "temporarily_closed", 3: "permanently_closed"}.get(
-                    first(google, 3)
-                )
-                open_now = opening_status(hours, zone)
-                if business_status in {"temporarily_closed", "permanently_closed"}:
-                    open_now = False
-                elif first(google, 5) is not None:
-                    open_now = None  # Exceptional hours cannot be derived from the weekly schedule.
-                details = {
-                    "brand": brand,
-                    "phone": text(venue, 120) or None,
-                    "website": text(venue, 124) or None,
-                    "description": text(venue, 106) or None,
-                    "services": [{"id": v, "label": SERVICES.get(v, v)} for v in service_ids],
-                    "accepts_credit_cards": True if "CREDIT_CARDS" in service_ids else None,
-                    "opening_hours": hours,
-                    "timezone": zone,
-                    "timezone_basis": zone_basis,
-                    "open_now": open_now,
-                    "google_attributes": {
-                        "rating": round(first(rating, 1), 2) if first(rating, 1) is not None else None,
-                        "ratings_count": first(rating, 2),
-                        "business_status": business_status,
-                        "price_level": first(google, 1),
-                        "price_level_symbol": text(google, 6) or None,
-                        "exceptional_hour_days": google.get(5, []),
-                        "source": "google_via_waze",
-                    },
-                    "opening_status_checked_at": datetime.now(timezone.utc).isoformat(),
-                    "source": "waze",
-                }
-                prices = []
-                for product in venue.get(150, []):
-                    fields = decode(product)
-                    timestamp = first(fields, 2)
-                    prices.append(
-                        {
-                            "fuel_type": text(fields, 1),
-                            "price": round(first(fields, 4), 3) if 4 in fields else None,
-                            "updated_at": datetime.fromtimestamp(timestamp / 1000, timezone.utc).isoformat()
-                            if timestamp
-                            else None,
-                            "updated_by": text(fields, 3),
-                            "payment_type": "unknown",
-                            "octane": None,
-                            "octane_inference": infer_octane(
-                                brand, text(venue, 117), text(venue, 116), text(venue, 119), text(fields, 1)
-                            ),
-                        }
-                    )
-                stations.append(
-                    {
-                        "venue_id": text(venue, 152),
-                        "name": text(venue, 104),
-                        "house_number": text(venue, 113),
-                        "street": text(venue, 114),
-                        "city": text(venue, 115),
-                        "state": text(venue, 116),
-                        "country": text(venue, 117),
-                        "postal_code": text(venue, 119),
-                        "latitude": first(location, 301),
-                        "longitude": first(location, 300),
-                        "currency": text(venue, 149),
-                        "prices": prices,
-                        "details": details,
-                    }
-                )
+                if venue_data is not None:
+                    stations.append(parse_venue(decode(venue_data)))
     return stations
+
+
+def venue_hours(venue):
+    hours = []
+    for raw_hours in venue.get(V.HOURS, []):
+        h = decode(raw_hours)
+        days = [d for d in h.get(V.HOURS_DAYS, []) if isinstance(d, int) and 0 <= d <= 6]
+        start, end = text(h, V.HOURS_FROM), text(h, V.HOURS_TO)
+        hours.append(
+            {
+                "days": days,
+                "day_names": [DAY_NAMES[d] for d in days],
+                "from": start,
+                "to": end,
+                "is_24_hours": start == end == "00:00",
+            }
+        )
+    return hours
+
+
+def venue_timezone(venue):
+    """(zone, basis): the venue's own zone, else Los Angeles only for a California address."""
+    zone = text(venue, V.TIMEZONE) or None
+    if zone:
+        return zone, "source"
+    if california_region(text(venue, V.COUNTRY), text(venue, V.STATE), text(venue, V.POSTAL_CODE)):
+        return "America/Los_Angeles", "california_region"
+    return None, None
+
+
+def venue_details(venue, brand):
+    service_ids = [v.decode("utf-8", errors="replace") for v in venue.get(V.SERVICES, [])]
+    hours = venue_hours(venue)
+    zone, zone_basis = venue_timezone(venue)
+    google = decode(first(venue, V.GOOGLE, b""))
+    rating = decode(first(google, V.GOOGLE_RATING, b""))
+    business_status = GOOGLE_BUSINESS_STATUS.get(first(google, V.GOOGLE_STATUS))
+    open_now = opening_status(hours, zone)
+    if business_status in {"temporarily_closed", "permanently_closed"}:
+        open_now = False
+    elif first(google, V.GOOGLE_EXCEPTIONAL_DAYS) is not None:
+        open_now = None  # Exceptional hours cannot be derived from the weekly schedule.
+    return {
+        "brand": brand,
+        "phone": text(venue, V.PHONE) or None,
+        "website": text(venue, V.WEBSITE) or None,
+        "description": text(venue, V.DESCRIPTION) or None,
+        "services": [{"id": v, "label": SERVICES.get(v, v)} for v in service_ids],
+        "accepts_credit_cards": True if "CREDIT_CARDS" in service_ids else None,
+        "opening_hours": hours,
+        "timezone": zone,
+        "timezone_basis": zone_basis,
+        "open_now": open_now,
+        "google_attributes": {
+            "rating": round(first(rating, 1), 2) if first(rating, 1) is not None else None,
+            "ratings_count": first(rating, 2),
+            "business_status": business_status,
+            "price_level": first(google, V.GOOGLE_PRICE_LEVEL),
+            "price_level_symbol": text(google, V.GOOGLE_PRICE_SYMBOL) or None,
+            "exceptional_hour_days": google.get(V.GOOGLE_EXCEPTIONAL_DAYS, []),
+            "source": "google_via_waze",
+        },
+        "opening_status_checked_at": datetime.now(timezone.utc).isoformat(),
+        "source": "waze",
+    }
+
+
+def venue_prices(venue, brand):
+    prices = []
+    for product in venue.get(V.PRODUCTS, []):
+        fields = decode(product)
+        timestamp = first(fields, V.PRODUCT_UPDATED_MS)
+        fuel = text(fields, V.PRODUCT_FUEL)
+        prices.append(
+            {
+                "fuel_type": fuel,
+                "price": round(first(fields, V.PRODUCT_PRICE), 3) if V.PRODUCT_PRICE in fields else None,
+                "updated_at": datetime.fromtimestamp(timestamp / 1000, timezone.utc).isoformat()
+                if timestamp
+                else None,
+                "updated_by": text(fields, V.PRODUCT_UPDATED_BY),
+                "payment_type": "unknown",
+                "octane": None,
+                "octane_inference": infer_octane(
+                    brand, text(venue, V.COUNTRY), text(venue, V.STATE), text(venue, V.POSTAL_CODE), fuel
+                ),
+            }
+        )
+    return prices
+
+
+def parse_venue(venue):
+    location = decode(first(venue, V.LOCATION, b""))
+    brand = text(venue, V.BRAND) or text(venue, V.NAME)
+    details = venue_details(venue, brand)
+    return {
+        "venue_id": text(venue, V.VENUE_ID),
+        "name": text(venue, V.NAME),
+        "house_number": text(venue, V.HOUSE_NUMBER),
+        "street": text(venue, V.STREET),
+        "city": text(venue, V.CITY),
+        "state": text(venue, V.STATE),
+        "country": text(venue, V.COUNTRY),
+        "postal_code": text(venue, V.POSTAL_CODE),
+        "latitude": first(location, V.LAT),
+        "longitude": first(location, V.LNG),
+        "currency": text(venue, V.CURRENCY),
+        "prices": venue_prices(venue, brand),
+        "details": details,
+    }
 
 
 def query(lat, lon, radius, limit, session, venue_id=None):

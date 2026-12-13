@@ -35,21 +35,122 @@ def evidence(status, url, **extra):
     }
 
 
+
+SEARCH = ROOT + "/sls/pd/product-browse-search/v1/search-product"
+SHELVES = ROOT + "/sls/b2c/product-discovery-browse-search-data/v2/product-shelves"
+PRODUCTS = ROOT + "/sls/b2c/product-discovery-product-data/v2/products"
+NATIVE_REQUIRED = ("makeId", "modelId", "vehicleTypeId")
+NATIVE_EXCLUDED = {
+    "acesVehicleId",
+    "partsProVehicleId",
+    "vehicleTypeId",
+    "catalogVehicleId",
+    "vehicleId",
+    "makeId",
+    "modelId",
+}
+
+
+def is_oem_reference(row, product, identifiers, path, group):
+    """A shelf row whose explicit OEM number is the requested part, in the same category."""
+    return (
+        isinstance(row, dict)
+        and compact(row.get("oemPartNumber")) in identifiers
+        and str(row.get("itemId", "")).isdigit()
+        and row.get("partGroupId") == group
+        and bool(row.get("brandName"))
+        and bool(row.get("partNumber"))
+        and words(path.rsplit("/", 1)[-1]) <= words(product.get("category") or product.get("title"))
+    )
+
+
+def is_exact_sku(row, product, identifiers, group):
+    return (
+        isinstance(row, dict)
+        and brand_key(row.get("brandName")) == brand_key(product["brand"])
+        and compact(row.get("partNumber")) in identifiers
+        and isinstance(row.get("itemId"), (str, int))
+        and str(row["itemId"]).isdigit()
+        and row.get("partGroupId") == group
+    )
+
+
+def vehicle_questions(attrs):
+    """AutoZone's "id:value||..." configuration answers, or None without a base engine."""
+    values = dict(attrs)
+    engines = values.pop("engineIds", {})
+    if not isinstance(engines, dict) or not engines.get("engineBaseId"):
+        return None
+    values.update(engines)
+    return "||".join(
+        f"{k}:{v}"
+        for k, v in values.items()
+        if ("Id" in k or "ID" in k)
+        and k not in NATIVE_EXCLUDED
+        and isinstance(v, (str, int))
+        and re.fullmatch(r"[0-9_]+", str(v))
+    )
+
+
+def native_verdict(item):
+    proof = {
+        "brand": item["brandName"],
+        "part_number": item["partNumber"],
+        "catalog_product_id": str(item["itemId"]),
+        "scope": "vehicle_fitment",
+    }
+    if item.get("vehicleFitment") != "VEHICLE_SPECIFIC":
+        return evidence("conditional", PRODUCTS, **proof, detail="Vehicle-specific fitment is not established.")
+    if any(item.get(k) for k in ("displayNotes", "displayNotesTypes", "applicationQuestions", "fitmentQuestions")):
+        return evidence(
+            "conditional",
+            PRODUCTS,
+            **proof,
+            detail="Supplier returned application restrictions or additional questions.",
+        )
+    status = {"FITS": "matched", "DOES_NOT_FIT": "incompatible"}.get(item.get("vehicleFit"), "unavailable")
+    return evidence(
+        status,
+        PRODUCTS,
+        **proof,
+        matched_fields=["year", "make", "model", "supplier_vehicle_configuration"],
+        detail="AutoZone native exact-SKU check using the complete VIN-derived vehicle configuration: "
+        + str(item.get("vehicleFit")),
+    )
+
+
 class AutoZoneParts:
     def __init__(self, reader):
         self.reader = reader
 
     async def assess(self, product, vehicle, vehicle_context=None, identity=None):
-        search = ROOT + "/sls/pd/product-browse-search/v1/search-product"
-        candidates = []
-        references = {}
-        stages = []
+        candidates, references, stages = await self._find_skus(product)
+        unique = {str(r["itemId"]): r for r in candidates}
+        if not unique and references:
+            return await self.assess_references(product, vehicle, references, vehicle_context, identity)
+        if len(unique) != 1:
+            return evidence(
+                "ambiguous" if unique else "no_match",
+                SEARCH,
+                detail="No unique exact brand/observed part-number SKU; fuzzy search hits are excluded.",
+                lookup_stages=list(dict.fromkeys(stages)),
+            )
+        row = next(iter(unique.values()))
+        native = await self.native_fit(product, vehicle, row, vehicle_context, identity)
+        if native is not None:
+            return native
+        return await self._hierarchy_fit(vehicle, row)
+
+    async def _find_skus(self, product):
+        """Exact brand/part SKUs and explicit OEM references, trying search terms until one hits."""
+        candidates, references, stages = [], {}, []
+        identifiers = {compact(n) for n in product["identifiers"]}
         for number in search_terms(product):
             stages.append(
                 "exact_identifier_search" if number in product["identifiers"] else "title_or_category_search"
             )
             nav = load(
-                await self.reader.read(search, params={**BASE, "searchedKeyword": number}, headers=HEADERS)
+                await self.reader.read(SEARCH, params={**BASE, "searchedKeyword": number}, headers=HEADERS)
             )
             try:
                 record = nav["searchResults"]["skuRecord"]
@@ -62,10 +163,9 @@ class AutoZoneParts:
                     continue
             except (KeyError, TypeError):
                 continue
-            shelves = ROOT + "/sls/b2c/product-discovery-browse-search-data/v2/product-shelves"
             data = load(
                 await self.reader.read(
-                    shelves,
+                    SHELVES,
                     params={
                         **BASE,
                         "searchedKeyword": number,
@@ -82,44 +182,18 @@ class AutoZoneParts:
                 if not isinstance(rows, list):
                     continue
                 for row in rows[:24]:
-                    if (
-                        isinstance(row, dict)
-                        and compact(row.get("oemPartNumber")) in {compact(n) for n in product["identifiers"]}
-                        and str(row.get("itemId", "")).isdigit()
-                        and row.get("partGroupId") == group
-                        and row.get("brandName")
-                        and row.get("partNumber")
-                        and words(path.rsplit("/", 1)[-1])
-                        <= words(product.get("category") or product.get("title"))
-                    ):
+                    if is_oem_reference(row, product, identifiers, path, group):
                         references[str(row["itemId"])] = row
-                    if (
-                        isinstance(row, dict)
-                        and brand_key(row.get("brandName")) == brand_key(product["brand"])
-                        and compact(row.get("partNumber")) in {compact(n) for n in product["identifiers"]}
-                        and isinstance(row.get("itemId"), (str, int))
-                        and str(row["itemId"]).isdigit()
-                        and row.get("partGroupId") == group
-                    ):
+                    if is_exact_sku(row, product, identifiers, group):
                         candidates.append(row)
             except (KeyError, TypeError):
                 continue
             if candidates:
                 break
-        unique = {str(r["itemId"]): r for r in candidates}
-        if not unique and references:
-            return await self.assess_references(product, vehicle, references, vehicle_context, identity)
-        if len(unique) != 1:
-            return evidence(
-                "ambiguous" if unique else "no_match",
-                search,
-                detail="No unique exact brand/observed part-number SKU; fuzzy search hits are excluded.",
-                lookup_stages=list(dict.fromkeys(stages)),
-            )
-        row = next(iter(unique.values()))
-        native = await self.native_fit(product, vehicle, row, vehicle_context, identity)
-        if native is not None:
-            return native
+        return candidates, references, stages
+
+    async def _hierarchy_fit(self, vehicle, row):
+        """Walk the SKU's make -> model -> year application lists; never engine-level proof."""
         params = {**BASE, "itemId": row["itemId"], "partGroupId": row["partGroupId"]}
         makes = load(await self.reader.read(FIT, params=params, headers=HEADERS))
         if not isinstance(makes, list) or not makes or len(makes) > 500:
@@ -176,70 +250,46 @@ class AutoZoneParts:
             detail="Exact brand/part SKU lists this year/make/model; engine/production options are not verified by this hierarchy.",
         )
 
-    async def native_fit(self, product, vehicle, row, attrs, identity):
-
-        headers = AutoZonePlateProvider.headers
-        if attrs is None and identity is not None:
-            data = load(
-                await self.reader.read(
-                    AutoZonePlateProvider.url,
-                    params={"vin": identity.vin, "callingClient": "DIY-DESKTOP", "country": "USA"},
-                    headers=headers,
-                )
-            )
-            if (
-                isinstance(data, list)
-                and len(data) == 1
-                and isinstance(data[0], dict)
-                and data[0].get("vin") == identity.vin
-            ):
-                attrs = data[0].get("acesVehicleAttributes")
-        if not isinstance(attrs, dict) or str(attrs.get("year")) != str(vehicle.year):
-            return None
-        required = ("makeId", "modelId", "vehicleTypeId")
-        if not all(str(attrs.get(k, "")).isdigit() for k in required):
-            return None
-        values = dict(attrs)
-        engines = values.pop("engineIds", {})
-        if not isinstance(engines, dict) or not engines.get("engineBaseId"):
-            return None
-        values.update(engines)
-        excluded = {
-            "acesVehicleId",
-            "partsProVehicleId",
-            "vehicleTypeId",
-            "catalogVehicleId",
-            "vehicleId",
-            "makeId",
-            "modelId",
-        }
-        questions = "||".join(
-            f"{k}:{v}"
-            for k, v in values.items()
-            if ("Id" in k or "ID" in k)
-            and k not in excluded
-            and isinstance(v, (str, int))
-            and re.fullmatch(r"[0-9_]+", str(v))
-        )
-        path = row.get("productDetailsPageUrl")
-        if not isinstance(path, str) or not re.fullmatch(r"/p/[a-zA-Z0-9/-]+", path):
-            return None
-        url = ROOT + "/sls/b2c/product-discovery-product-data/v2/products"
+    async def _vin_attributes(self, identity):
         data = load(
             await self.reader.read(
-                url,
+                AutoZonePlateProvider.url,
+                params={"vin": identity.vin, "callingClient": "DIY-DESKTOP", "country": "USA"},
+                headers=AutoZonePlateProvider.headers,
+            )
+        )
+        if isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict) and data[0].get("vin") == identity.vin:
+            return data[0].get("acesVehicleAttributes")
+        return None
+
+    async def native_fit(self, product, vehicle, row, attrs, identity):
+        """AutoZone's own exact-SKU check for the full VIN-derived configuration, or None if unusable."""
+        if attrs is None and identity is not None:
+            attrs = await self._vin_attributes(identity)
+        if not isinstance(attrs, dict) or str(attrs.get("year")) != str(vehicle.year):
+            return None
+        if not all(str(attrs.get(k, "")).isdigit() for k in NATIVE_REQUIRED):
+            return None
+        questions = vehicle_questions(attrs)
+        path = row.get("productDetailsPageUrl")
+        if questions is None or not isinstance(path, str) or not re.fullmatch(r"/p/[a-zA-Z0-9/-]+", path):
+            return None
+        data = load(
+            await self.reader.read(
+                PRODUCTS,
                 params={
                     "country": "USA",
                     "preview": "false",
                     "productDetailsPageUrl": path,
                     "partGroupId": row["partGroupId"],
                     "year": attrs["year"],
-                    **{k: attrs[k] for k in required},
+                    **{k: attrs[k] for k in NATIVE_REQUIRED},
                     "vehicleQuestions": questions,
                 },
-                headers=headers,
+                headers=AutoZonePlateProvider.headers,
             )
         )
+        identifiers = {compact(n) for n in product["identifiers"]}
         try:
             items = data["pdpResults"]["products"]
             matches = [
@@ -248,51 +298,20 @@ class AutoZoneParts:
                 if isinstance(p, dict)
                 and str(p.get("itemId")) == str(row["itemId"])
                 and brand_key(p.get("brandName")) == brand_key(product["brand"])
-                and compact(p.get("partNumber")) in {compact(n) for n in product["identifiers"]}
+                and compact(p.get("partNumber")) in identifiers
             ]
         except (KeyError, TypeError):
             return evidence(
-                "unavailable", url, scope="vehicle_fitment", detail="Native fitment response unavailable."
+                "unavailable", PRODUCTS, scope="vehicle_fitment", detail="Native fitment response unavailable."
             )
         if len(matches) != 1:
             return evidence(
                 "ambiguous",
-                url,
+                PRODUCTS,
                 scope="vehicle_fitment",
                 detail="Native response does not identify one exact SKU.",
             )
-        item = matches[0]
-        proof = {
-            "brand": item["brandName"],
-            "part_number": item["partNumber"],
-            "catalog_product_id": str(item["itemId"]),
-            "scope": "vehicle_fitment",
-        }
-        if item.get("vehicleFitment") != "VEHICLE_SPECIFIC":
-            return evidence(
-                "conditional", url, **proof, detail="Vehicle-specific fitment is not established."
-            )
-        if any(
-            item.get(k)
-            for k in ("displayNotes", "displayNotesTypes", "applicationQuestions", "fitmentQuestions")
-        ):
-            return evidence(
-                "conditional",
-                url,
-                **proof,
-                detail="Supplier returned application restrictions or additional questions.",
-            )
-        status = {"FITS": "matched", "DOES_NOT_FIT": "incompatible"}.get(
-            item.get("vehicleFit"), "unavailable"
-        )
-        return evidence(
-            status,
-            url,
-            **proof,
-            matched_fields=["year", "make", "model", "supplier_vehicle_configuration"],
-            detail="AutoZone native exact-SKU check using the complete VIN-derived vehicle configuration: "
-            + str(item.get("vehicleFit")),
-        )
+        return native_verdict(matches[0])
 
     async def assess_references(self, product, vehicle, references, attrs, identity):
         """Only explicit OEM references can link retailer alternatives to the requested part."""
@@ -324,7 +343,7 @@ class AutoZoneParts:
         )
         return evidence(
             next(iter(decisions)) if verified else "conditional",
-            ROOT + "/sls/b2c/product-discovery-browse-search-data/v2/product-shelves",
+            SHELVES,
             scope="vehicle_fitment" if verified else "catalog_application",
             brand=product["brand"],
             part_number=product["identifiers"][0],
