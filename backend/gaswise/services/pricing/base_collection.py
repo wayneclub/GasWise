@@ -26,6 +26,13 @@ from gaswise.services.pricing.discovery import shared_viewport
 logger = logging.getLogger(__name__)
 
 
+REROUTABLE_FAILURES = frozenset({
+    "gasbuddy_http_unavailable",
+    "google_maps_web_blocked_or_redirected",
+    "google_maps_web_unavailable",
+    "waze_upstream_unavailable",
+})
+
 
 @dataclass
 class CollectionJob:
@@ -121,33 +128,15 @@ class BaseCollection:
             self.hotspot_sync_at = monotonic() + 60
         # Skip exhausted sources without moving their due dates behind newer jobs.
         # Thus older, unvisited bases keep priority across days and restarts.
-        available = []
-        for source in ({source} if source else {job.source for job in self.jobs.values()}):
-            state = await self.cache.budget_state(source)
-            if (not state.get("blocked_seconds", 0) and state["background_day_used"] < (state.get("daily_limit") or self.daily_limit)
-                    and (state.get("mandatory_due", False) or state["background_day_used"] <
-                         (state.get("daily_limit") or self.daily_limit) - state.get("mandatory_reserved_requests", 0))
-                    and (state.get("mandatory_due", False) or not state.get("background_pacing_seconds", 0))
-                    and state["used"] < max(1, self.limits[source] // 2)
-                    and state.get("background_used", 0) < max(1, self.limits[source] // 5)):
-                available.append(source)
+        available = [name for name in ({source} if source else {job.source for job in self.jobs.values()})
+                     if self._can_claim(name, await self.cache.budget_state(name))]
         if not available:
             return False
         owner = uuid.uuid4().hex
         job_id = await self.cache._db("claim_base_job", owner, available)
         if job_id is None:
             return False
-        job = self.jobs.get(job_id)
-        coverage_station_id = None
-        if job is None and self.hotspots_enabled:
-            repair = await self.cache._db("hotspot_job", job_id)
-            if repair:
-                descriptor = repair["descriptor"]
-                if isinstance(descriptor, str):
-                    descriptor = json.loads(descriptor)
-                job = CollectionJob(job_id, repair["base"], "gasbuddy", repair["fuel"],
-                                    GasBuddySearch.model_validate(descriptor), self.service.gasbuddy)
-                coverage_station_id = repair["coverage_station_id"]
+        job, coverage_station_id = await self._resolve_job(job_id)
         if job is None:
             await self.cache._db("finish_base_job", job_id, owner, 3600, "configuration_changed", 0, 0)
             return False
@@ -160,23 +149,12 @@ class BaseCollection:
         egress_token = collection_egress_key.set(job.id)
         mandatory_token = mandatory_acquisition.set(job.base == "la")
         try:
-            state = await self.cache.budget_state(job.source)
-            if (state.get("blocked_seconds", 0) or state["background_day_used"] >= (state.get("daily_limit") or self.daily_limit)
-                    or state["used"] >= max(1, self.limits[job.source] // 2)
-                    or state.get("background_used", 0) >= max(1, self.limits[job.source] // 5)):
+            if self._over_budget(job.source, await self.cache.budget_state(job.source)):
                 await self.cache._db("finish_base_job", job.id, owner, 900, "source_budget_deferred", 0, 0, dict(attempt))
                 completed = True
                 return False
 
-            async def load():
-                slot = self.service.gate.background_gasbuddy_slot if job.source == "gasbuddy" else self.service.gate.source_slots[job.source]
-                async with slot:
-                    if job.source == "waze":
-                        return await job.provider.stations(job.query, all_fuels=True)
-                    return await job.provider.prices(job.query)
-
-            result, _ = await self.cache.get(job.source, job.raw_key, load, wait_refresh=True)
-            quotes = result if job.source == "waze" else result.prices if job.source == "gasbuddy" else result.all_prices or result.stations
+            quotes = await self._fetch(job)
             attempt.update(run_metrics(quotes))
             attempt["new_canonical_count"] = await self.cache._db(
                 "new_collection_canonical_count", job.id, attempt.pop("station_keys")
@@ -196,30 +174,8 @@ class BaseCollection:
             interruption = "service_shutdown"
             raise
         except Exception as error:
-            # Deliberately exclude transport messages, query data and secrets.
-            reason = str(error)
-            local_reasons = {f"{job.source}_{suffix}" for suffix in (
-                "mandatory_budget_reserved", "background_daily_budget_exhausted", "background_budget_exhausted",
-                "request_budget_exhausted", "background_wait_exhausted")}
-            # An operator-side lane outage is not a provider failure: retry soon
-            # instead of backing the job off for an hour.
-            local_reasons.add("pricing_egress_unavailable")
-            deferred = isinstance(error, ProviderError) and reason in local_reasons
-            if not deferred:
-                attempt['failure_code'] = safe_failure_code(error)
-            # The pool quarantined the failed exit, so a pooled deployment can
-            # retry promptly on another lane; a single exit keeps the long backoff.
-            rerouted = (
-                reason in (
-                    "gasbuddy_http_unavailable",
-                    "google_maps_web_blocked_or_redirected",
-                    "google_maps_web_unavailable",
-                    "waze_upstream_unavailable",
-                )
-                and self.egress_lanes > 1
-            )
-            await self.cache._db("finish_base_job", job.id, owner, 60 if deferred or rerouted else 3600,
-                                 reason if deferred else "collection_failed", 0, 0, dict(attempt))
+            delay, reason = self._failure_outcome(job.source, error, attempt)
+            await self.cache._db("finish_base_job", job.id, owner, delay, reason, 0, 0, dict(attempt))
             completed = True
             logger.warning("Fixed base collection deferred for %s", job.id)
             return False
@@ -234,6 +190,75 @@ class BaseCollection:
                     await self.cache._db("finish_base_job", job.id, owner, 60, interruption, 0, 0, dict(attempt))
                 except Exception:
                     logger.warning("Fixed base lease release deferred to expiry")
+
+    def _can_claim(self, source, state):
+        limit = state.get("daily_limit") or self.daily_limit
+        mandatory_due = state.get("mandatory_due", False)
+        return bool(
+            not state.get("blocked_seconds", 0) and state["background_day_used"] < limit
+            and (mandatory_due or state["background_day_used"] < limit - state.get("mandatory_reserved_requests", 0))
+            and (mandatory_due or not state.get("background_pacing_seconds", 0))
+            and not self._over_window(source, state)
+        )
+
+    def _over_window(self, source, state):
+        return (state["used"] >= max(1, self.limits[source] // 2)
+                or state.get("background_used", 0) >= max(1, self.limits[source] // 5))
+
+    def _over_budget(self, source, state):
+        """Re-checked after claiming: the budget may have moved while the job waited."""
+        return bool(state.get("blocked_seconds", 0)
+                    or state["background_day_used"] >= (state.get("daily_limit") or self.daily_limit)
+                    or self._over_window(source, state))
+
+    async def _resolve_job(self, job_id):
+        """A configured job, or a hotspot repair job rebuilt from its stored descriptor."""
+        job = self.jobs.get(job_id)
+        if job is not None or not self.hotspots_enabled:
+            return job, None
+        repair = await self.cache._db("hotspot_job", job_id)
+        if not repair:
+            return None, None
+        descriptor = repair["descriptor"]
+        if isinstance(descriptor, str):
+            descriptor = json.loads(descriptor)
+        job = CollectionJob(job_id, repair["base"], "gasbuddy", repair["fuel"],
+                            GasBuddySearch.model_validate(descriptor), self.service.gasbuddy)
+        return job, repair["coverage_station_id"]
+
+    async def _fetch(self, job):
+        gate = self.service.gate
+
+        async def load():
+            slot = gate.background_gasbuddy_slot if job.source == "gasbuddy" else gate.source_slots[job.source]
+            async with slot:
+                if job.source == "waze":
+                    return await job.provider.stations(job.query, all_fuels=True)
+                return await job.provider.prices(job.query)
+
+        result, _ = await self.cache.get(job.source, job.raw_key, load, wait_refresh=True)
+        if job.source == "waze":
+            return result
+        return result.prices if job.source == "gasbuddy" else result.all_prices or result.stations
+
+    def _failure_outcome(self, source, error, attempt):
+        """(retry delay, recorded reason). Local budget/lane limits retry soon and are not failures."""
+        # Deliberately exclude transport messages, query data and secrets.
+        reason = str(error)
+        local_reasons = {f"{source}_{suffix}" for suffix in (
+            "mandatory_budget_reserved", "background_daily_budget_exhausted", "background_budget_exhausted",
+            "request_budget_exhausted", "background_wait_exhausted")}
+        # An operator-side lane outage is not a provider failure: retry soon
+        # instead of backing the job off for an hour.
+        local_reasons.add("pricing_egress_unavailable")
+        deferred = isinstance(error, ProviderError) and reason in local_reasons
+        if deferred:
+            return 60, reason
+        attempt["failure_code"] = safe_failure_code(error)
+        # The pool quarantined the failed exit, so a pooled deployment can
+        # retry promptly on another lane; a single exit keeps the long backoff.
+        rerouted = reason in REROUTABLE_FAILURES and self.egress_lanes > 1
+        return (60 if rerouted else 3600), "collection_failed"
 
     async def status(self):
         base_radii = {

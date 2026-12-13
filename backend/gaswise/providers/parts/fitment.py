@@ -184,19 +184,7 @@ class PartsProvider:
         product = identify_amazon(
             await self.read(query.amazon_url, headers={"Accept": "text/html"}), query.amazon_url
         )
-        if query.brand and query.part_number:
-            if product["status"] == "identified" and (
-                brand_key(product["brand"]) != brand_key(query.brand)
-                or compact(query.part_number) not in {compact(n) for n in product["identifiers"]}
-            ):
-                product["status"] = "conflict"
-            elif product["status"] != "identified":
-                product.update(
-                    status="user_supplied_unverified",
-                    brand=query.brand,
-                    mpn=query.part_number,
-                    identifiers=[query.part_number],
-                )
+        reconcile_supplied_identity(product, query)
         result = PartsResult(
             status="needs_confirmation",
             amazon_url=query.amazon_url,
@@ -230,117 +218,11 @@ class PartsProvider:
         if not product["identifiers"]:
             result.reasons.append("Selected product could not be identified; no fitment guess was made.")
             return result
-        rows = []
-        if brand_key(product["brand"]) == "MANN" and re.fullmatch(
-            r"[A-Z]+[0-9]{2,6}[A-Z]?", compact(product["mpn"])
-        ):
-            number = compact(product["mpn"]).lower()
-            url = (
-                "https://www.mann-filter.com/us-en/catalog/search-results/product.html/"
-                + number
-                + "_mann-filter.html"
-            )
-            result.source_urls.append(url)
-            html = await self.read(url, headers={"Accept": "text/html"})
-            if html and compact(product["mpn"]) in compact(html):
-                parsed = MannRows()
-                parsed.feed(html)
-                status, rows, conditions, reasons = match_mann_rows(vehicle, parsed.rows)
-                # Retain old complete-engine global catalog matching when explicit US-year rows are absent.
-                old = ApplicationParser()
-                old.feed(html)
-                old_status, old_rows, old_reasons = assess_applications(vehicle, old.rows)
-                exact = old_status == "compatible"
-                result.applications = rows or old_rows
-                result.evidence.append(
-                    PartsEvidence(
-                        source="manufacturer",
-                        status="matched" if exact else status,
-                        scope="engine_application" if exact else "catalog_application",
-                        source_url=url,
-                        conditions=conditions,
-                        matched_fields=["year", "make", "model", "engine_liters"],
-                        detail="; ".join(old_reasons if exact else reasons),
-                    )
-                )
-            else:
-                result.evidence.append(
-                    PartsEvidence(
-                        source="manufacturer",
-                        status="unavailable",
-                        scope="catalog_application",
-                        source_url=url,
-                    )
-                )
-        supplier_tasks = []
+        await self._manufacturer_evidence(product, vehicle, result)
         if self.retailers_enabled:
-            supplier_tasks = [
-                AutoZoneParts(self).assess(product, vehicle, vehicle_context, identity),
-                OReillyParts(self).assess(product, vehicle, query.oreilly_product_url, identity),
-            ]
-        if supplier_tasks:
-            outcomes = await asyncio.gather(*supplier_tasks, return_exceptions=True)
-            supplier_results = []
-            for source, outcome in zip(("autozone", "oreilly"), outcomes, strict=True):
-                if isinstance(outcome, Exception):
-                    outcome = {
-                        "source": source,
-                        "status": "unavailable",
-                        "scope": "catalog_application",
-                        "source_url": (
-                            "https://www.autozone.com"
-                            if source == "autozone"
-                            else "https://www.oreillyauto.com"
-                        ),
-                        "provider_error": "provider_lookup_failed",
-                        "detail": "Retailer lookup failed; the other retailer is assessed independently.",
-                    }
-                elif isinstance(outcome, BaseException):
-                    raise outcome
-                supplier_results.append(outcome)
-            result.evidence.extend(PartsEvidence.model_validate(e) for e in supplier_results)
-            result.source_urls = list(
-                dict.fromkeys([*result.source_urls, *[e["source_url"] for e in supplier_results]])
-            )
+            await self._retailer_evidence(product, vehicle, vehicle_context, identity, query, result)
         result.cross_check = retailer_cross_check(result.evidence)
-        fit = [
-            e
-            for e in result.evidence
-            if e.scope != "product_identity"
-            and e.product_relation in {"direct_product", "verified_interchange"}
-        ]
-        positives = [e for e in fit if e.status == "matched"]
-        negatives = [e for e in fit if e.status == "incompatible"]
-        if positives and negatives:
-            result.status = "conflict"
-            result.reasons.append("Catalog sources disagree; automatic compatibility is suppressed.")
-        elif negatives:
-            result.status = "incompatible"
-            result.verification_scope = next(
-                (e.scope for e in negatives if e.scope == "vehicle_fitment"), "catalog_application"
-            )
-            result.reasons.extend(e.detail or "Supplier rejects this application." for e in negatives)
-        elif any(e.status == "conditional" for e in fit):
-            result.reasons.extend(c for e in fit for c in e.conditions)
-        elif positives:
-            strong = next(
-                (e for e in positives if e.scope in {"engine_application", "vehicle_fitment"}), None
-            )
-            if strong:
-                result.status = "compatible"
-                result.verification_scope = strong.scope
-                result.reasons.append(
-                    strong.detail or "Supplier vehicle configuration and exact product match."
-                )
-            else:
-                result.verification_scope = "catalog_application"
-                result.reasons.append(
-                    "Catalog application found; native selected-vehicle fitment remains unverified."
-                )
-        else:
-            result.reasons.append(
-                "No verified application; missing records or blocked sources are not incompatibility."
-            )
+        decide_fitment(result)
         if product["status"] != "identified":
             result.status = "needs_confirmation"
             result.warnings.append(
@@ -350,3 +232,132 @@ class PartsProvider:
             result.status = "needs_confirmation"
             result.reasons.append("Vehicle decode must be valid before automatic compatibility.")
         return result
+
+    async def _manufacturer_evidence(self, product, vehicle, result):
+        """MANN-FILTER catalog rows for MANN part numbers; other brands have no manufacturer adapter."""
+        if brand_key(product["brand"]) != "MANN" or not re.fullmatch(
+            r"[A-Z]+[0-9]{2,6}[A-Z]?", compact(product["mpn"])
+        ):
+            return
+        number = compact(product["mpn"]).lower()
+        url = (
+            "https://www.mann-filter.com/us-en/catalog/search-results/product.html/"
+            + number
+            + "_mann-filter.html"
+        )
+        result.source_urls.append(url)
+        html = await self.read(url, headers={"Accept": "text/html"})
+        if not html or compact(product["mpn"]) not in compact(html):
+            result.evidence.append(
+                PartsEvidence(source="manufacturer", status="unavailable", scope="catalog_application", source_url=url)
+            )
+            return
+        parsed = MannRows()
+        parsed.feed(html)
+        status, rows, conditions, reasons = match_mann_rows(vehicle, parsed.rows)
+        # Retain old complete-engine global catalog matching when explicit US-year rows are absent.
+        old = ApplicationParser()
+        old.feed(html)
+        old_status, old_rows, old_reasons = assess_applications(vehicle, old.rows)
+        exact = old_status == "compatible"
+        result.applications = rows or old_rows
+        result.evidence.append(
+            PartsEvidence(
+                source="manufacturer",
+                status="matched" if exact else status,
+                scope="engine_application" if exact else "catalog_application",
+                source_url=url,
+                conditions=conditions,
+                matched_fields=["year", "make", "model", "engine_liters"],
+                detail="; ".join(old_reasons if exact else reasons),
+            )
+        )
+
+    async def _retailer_evidence(self, product, vehicle, vehicle_context, identity, query, result):
+        """AutoZone and O'Reilly are assessed independently; one failing never hides the other."""
+        outcomes = await asyncio.gather(
+            AutoZoneParts(self).assess(product, vehicle, vehicle_context, identity),
+            OReillyParts(self).assess(product, vehicle, query.oreilly_product_url, identity),
+            return_exceptions=True,
+        )
+        supplier_results = []
+        for source, outcome in zip(("autozone", "oreilly"), outcomes, strict=True):
+            if isinstance(outcome, Exception):
+                outcome = retailer_unavailable(source)
+            elif isinstance(outcome, BaseException):
+                raise outcome
+            supplier_results.append(outcome)
+        result.evidence.extend(PartsEvidence.model_validate(e) for e in supplier_results)
+        result.source_urls = list(
+            dict.fromkeys([*result.source_urls, *[e["source_url"] for e in supplier_results]])
+        )
+
+
+RETAILER_HOMES = {"autozone": "https://www.autozone.com", "oreilly": "https://www.oreillyauto.com"}
+
+
+def retailer_unavailable(source):
+    return {
+        "source": source,
+        "status": "unavailable",
+        "scope": "catalog_application",
+        "source_url": RETAILER_HOMES[source],
+        "provider_error": "provider_lookup_failed",
+        "detail": "Retailer lookup failed; the other retailer is assessed independently.",
+    }
+
+
+def reconcile_supplied_identity(product, query):
+    """A user-supplied brand and part number either confirm, conflict with, or stand in for the ASIN."""
+    if not (query.brand and query.part_number):
+        return
+    if product["status"] == "identified" and (
+        brand_key(product["brand"]) != brand_key(query.brand)
+        or compact(query.part_number) not in {compact(n) for n in product["identifiers"]}
+    ):
+        product["status"] = "conflict"
+    elif product["status"] != "identified":
+        product.update(
+            status="user_supplied_unverified",
+            brand=query.brand,
+            mpn=query.part_number,
+            identifiers=[query.part_number],
+        )
+
+
+def decide_fitment(result):
+    """Combine direct and interchange evidence; any disagreement suppresses a verdict."""
+    fit = [
+        e
+        for e in result.evidence
+        if e.scope != "product_identity"
+        and e.product_relation in {"direct_product", "verified_interchange"}
+    ]
+    positives = [e for e in fit if e.status == "matched"]
+    negatives = [e for e in fit if e.status == "incompatible"]
+    if positives and negatives:
+        result.status = "conflict"
+        result.reasons.append("Catalog sources disagree; automatic compatibility is suppressed.")
+    elif negatives:
+        result.status = "incompatible"
+        result.verification_scope = next(
+            (e.scope for e in negatives if e.scope == "vehicle_fitment"), "catalog_application"
+        )
+        result.reasons.extend(e.detail or "Supplier rejects this application." for e in negatives)
+    elif any(e.status == "conditional" for e in fit):
+        result.reasons.extend(c for e in fit for c in e.conditions)
+    elif positives:
+        strong = next(
+            (e for e in positives if e.scope in {"engine_application", "vehicle_fitment"}), None
+        )
+        if strong:
+            result.status = "compatible"
+            result.verification_scope = strong.scope
+            result.reasons.append(strong.detail or "Supplier vehicle configuration and exact product match.")
+        else:
+            result.verification_scope = "catalog_application"
+            result.reasons.append("Catalog application found; native selected-vehicle fitment remains unverified.")
+    else:
+        result.reasons.append(
+            "No verified application; missing records or blocked sources are not incompatibility."
+        )
