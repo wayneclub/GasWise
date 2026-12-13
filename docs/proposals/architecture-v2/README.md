@@ -247,7 +247,7 @@ Any agent (Claude, Codex, Cursor, Antigravity) MAY resume this work from this fi
 ## Handover
 
 - Branch: `main`. Base commit: `5015bfa`. V2-00 landed in the commit that marks it `done` above.
-- Current package: **V2-01 next** (nothing in progress).
+- Current package: **design revision in progress** (external design review, 2026-12-13). V2-01 implementation is ON HOLD until the revised spec lands. Audit subtasks running: data/transactions, runtime/privacy/CI, frontend state. If you resume and they are not reflected here, re-run those audits read-only, then revise this proposal (split into `data.md`, `runtime.md`, `frontend.md` in this folder).
 - V2-00 results:
   - Audit folded into §2 (P5–P10) and the V2-02/04/05 scopes.
   - Golden tests: `backend/tests/golden/` (16 tests; 13 ranking cases, comparison, payment, smart search + rerank + upstream counts). Regenerate only on an intended behavior change: `GASWISE_UPDATE_GOLDEN=1 uv run pytest tests/golden`. Smart goldens mask timestamps (service uses `datetime.now`); domain goldens use a fixed clock. No fixture reaches decision `robust`.
