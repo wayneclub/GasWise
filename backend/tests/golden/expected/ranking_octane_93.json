@@ -1,0 +1,346 @@
+{
+  "costs": {
+    "google_places:shell": {
+      "actual": "63.13216043307076999448222381",
+      "detour": "0.2321604330707699944822238130",
+      "lower_fuel": "63.13216043307076999448222380",
+      "minutes": "2.523076923076292166666666667",
+      "time": "0E-28",
+      "upper": "63.13216043307076999448222380",
+      "upper_fuel": "63.13216043307076999448222380"
+    }
+  },
+  "decision": {
+    "reason": "Comparable purchase conditions have only one source per station; price accuracy is not corroborated.",
+    "recommended_station_id": "gp-shell",
+    "savings_vs_runner_up": null,
+    "status": "single_source"
+  },
+  "excluded": 11,
+  "leaderboards": {
+    "best_value": [
+      "google_places:shell"
+    ],
+    "cheapest_overall": [
+      "google_places:shell"
+    ],
+    "fastest_stop": [
+      "google_places:shell"
+    ],
+    "on_my_route": []
+  },
+  "order": [
+    "google_places:shell"
+  ],
+  "page": [
+    {
+      "actual_fuel_cost": "63.13",
+      "baseline_fuel_gallons": "0E+2",
+      "break_even": {
+        "additional_fuel_cost": "0.00",
+        "additional_time_cost": "0.00",
+        "fuel_only_gallons": null,
+        "fuel_savings_at_requested_gallons": "0.00",
+        "generalized_savings_at_requested_gallons": "0.00",
+        "including_time_gallons": null,
+        "price_savings_per_gallon": "0.00",
+        "reference_station_id": "gp-shell",
+        "reference_station_key": "google_places:shell",
+        "reference_station_name": "Shell",
+        "worthwhile_fuel_only": false,
+        "worthwhile_including_time": false
+      },
+      "break_even_gallons_vs_nearest": null,
+      "credit_cashback_amount": "0.00",
+      "detour_fuel_cost": "0.23",
+      "detour_fuel_gallons": "0.03690944881888235206394655214",
+      "detour_miles": "0.738",
+      "extra_travel_minutes": "2.52",
+      "freshness": "fresh",
+      "fuel_consumption_basis": "user_mpg_estimate",
+      "fuel_model": {
+        "assumptions": [
+          "Same aggregate fuel consumption rate for baseline and candidate routes.",
+          "Tank cycles must be non-overlapping, same-vehicle full-to-full intervals including all fuel added.",
+          "Tank-average calibration does not measure this route's traffic, grade, weather or cold-start effects.",
+          "No manufacturer certification or empirically validated prediction interval is claimed.",
+          "EPA combined MPG is a vehicle baseline, not this route's measured consumption.",
+          "Without a vehicle, explicit MPG or tank records, the legacy 20 MPG assumption is used."
+        ],
+        "basis": "user_mpg_estimate",
+        "calibration_cycles": 0,
+        "calibration_gallons": "0",
+        "calibration_miles": "0",
+        "model_id": "distance_fuel_balance_v1",
+        "mpg_used": "20",
+        "route_specific_efficiency": false,
+        "vehicle": null
+      },
+      "generalized_trip_cost": "63.13",
+      "mpg_used": "20",
+      "net_purchase_cost": "62.90",
+      "price_age_minutes": 10.0,
+      "price_comparison": {
+        "agreement": "single_source",
+        "comparable_cost_max": "63.13",
+        "comparable_cost_min": "63.13",
+        "eligible_source_count": 1,
+        "evidence": [
+          {
+            "comparable": true,
+            "comparison_exclusion_reason": null,
+            "eligible": true,
+            "exclusion_reason": null,
+            "octane": 93,
+            "octane_inference": null,
+            "payment_type": "credit",
+            "price_per_gallon": "6.29",
+            "price_updated_at": "2026-06-01T17:50:00+00:00",
+            "provider_station_id": "gp-shell",
+            "source": "google_places"
+          }
+        ],
+        "price_spread": "0.00",
+        "quality": "limited",
+        "selected_source": "google_places",
+        "selection_reason": "Valid same-day payment-specific quotes first; otherwise latest usable evidence. Timestamp cohort and user preference break ties.",
+        "station_key": "google_places:shell"
+      },
+      "purchase_cost": "62.90",
+      "regional_benchmark": null,
+      "route": {
+        "distance_meters": 1187.999999999508,
+        "duration_basis": "provider_estimate",
+        "duration_seconds": 151.38461538457753,
+        "fetched_at": null,
+        "source": "fixture",
+        "upstream_http_requests": 0
+      },
+      "route_fuel_gallons": "0.03690944881888235206394655214",
+      "station": {
+        "address": null,
+        "attribution": [],
+        "business_status": null,
+        "canonical_id": "google_places:shell",
+        "comparison_price_max": null,
+        "comparison_price_min": null,
+        "comparison_price_per_gallon": null,
+        "currency": "USD",
+        "details": {},
+        "fetched_at": "2026-06-01T18:00:00+00:00",
+        "fuel_type": "premium",
+        "id": "gp-shell",
+        "location": {
+          "lat": 34.004,
+          "lng": -118.0
+        },
+        "membership_required": null,
+        "name": "Shell",
+        "octane": 93,
+        "octane_inference": null,
+        "open_now": null,
+        "payment_history": [],
+        "payment_inference": {
+          "basis": "source_reported",
+          "classification": "credit",
+          "confidence": "medium",
+          "reasons": [],
+          "spread": null
+        },
+        "payment_price_adjustment": "0",
+        "payment_type": "credit",
+        "price_per_gallon": "6.29",
+        "price_updated_at": "2026-06-01T17:50:00+00:00",
+        "rating": null,
+        "rating_source": null,
+        "review_count": null,
+        "source": "google_places",
+        "top_tier_brand": "Shell",
+        "unit": "US_gallon"
+      },
+      "stop_minutes": "5",
+      "time_cost": "0.00"
+    }
+  ],
+  "recommendations": {
+    "best_value": {
+      "actual_fuel_cost": "63.13",
+      "decision": {
+        "reason": "Comparable purchase conditions have only one source per station; price accuracy is not corroborated.",
+        "recommended_station_id": "gp-shell",
+        "savings_vs_runner_up": null,
+        "status": "single_source"
+      },
+      "extra_travel_minutes": "2.52",
+      "generalized_trip_cost": "63.13",
+      "station": {
+        "address": null,
+        "attribution": [],
+        "business_status": null,
+        "canonical_id": "google_places:shell",
+        "comparison_price_max": null,
+        "comparison_price_min": null,
+        "comparison_price_per_gallon": null,
+        "currency": "USD",
+        "details": {},
+        "fetched_at": "2026-06-01T18:00:00+00:00",
+        "fuel_type": "premium",
+        "id": "gp-shell",
+        "location": {
+          "lat": 34.004,
+          "lng": -118.0
+        },
+        "membership_required": null,
+        "name": "Shell",
+        "octane": 93,
+        "octane_inference": null,
+        "open_now": null,
+        "payment_history": [],
+        "payment_inference": {
+          "basis": "source_reported",
+          "classification": "credit",
+          "confidence": "medium",
+          "reasons": [],
+          "spread": null
+        },
+        "payment_price_adjustment": "0",
+        "payment_type": "credit",
+        "price_per_gallon": "6.29",
+        "price_updated_at": "2026-06-01T17:50:00+00:00",
+        "rating": null,
+        "rating_source": null,
+        "review_count": null,
+        "source": "google_places",
+        "top_tier_brand": "Shell",
+        "unit": "US_gallon"
+      },
+      "station_key": "google_places:shell",
+      "top_tier_preferred_over": null,
+      "unavailable_reason": null
+    },
+    "cheapest_overall": {
+      "actual_fuel_cost": "63.13",
+      "decision": {
+        "reason": "Comparable purchase conditions have only one source per station; price accuracy is not corroborated.",
+        "recommended_station_id": "gp-shell",
+        "savings_vs_runner_up": null,
+        "status": "single_source"
+      },
+      "extra_travel_minutes": "2.52",
+      "generalized_trip_cost": "63.13",
+      "station": {
+        "address": null,
+        "attribution": [],
+        "business_status": null,
+        "canonical_id": "google_places:shell",
+        "comparison_price_max": null,
+        "comparison_price_min": null,
+        "comparison_price_per_gallon": null,
+        "currency": "USD",
+        "details": {},
+        "fetched_at": "2026-06-01T18:00:00+00:00",
+        "fuel_type": "premium",
+        "id": "gp-shell",
+        "location": {
+          "lat": 34.004,
+          "lng": -118.0
+        },
+        "membership_required": null,
+        "name": "Shell",
+        "octane": 93,
+        "octane_inference": null,
+        "open_now": null,
+        "payment_history": [],
+        "payment_inference": {
+          "basis": "source_reported",
+          "classification": "credit",
+          "confidence": "medium",
+          "reasons": [],
+          "spread": null
+        },
+        "payment_price_adjustment": "0",
+        "payment_type": "credit",
+        "price_per_gallon": "6.29",
+        "price_updated_at": "2026-06-01T17:50:00+00:00",
+        "rating": null,
+        "rating_source": null,
+        "review_count": null,
+        "source": "google_places",
+        "top_tier_brand": "Shell",
+        "unit": "US_gallon"
+      },
+      "station_key": "google_places:shell",
+      "top_tier_preferred_over": null,
+      "unavailable_reason": null
+    },
+    "fastest_stop": {
+      "actual_fuel_cost": "63.13",
+      "decision": {
+        "reason": "Fastest estimated route among candidates; queues and stop durations are not measured.",
+        "recommended_station_id": "gp-shell",
+        "savings_vs_runner_up": null,
+        "status": "uncertain"
+      },
+      "extra_travel_minutes": "2.52",
+      "generalized_trip_cost": "63.13",
+      "station": {
+        "address": null,
+        "attribution": [],
+        "business_status": null,
+        "canonical_id": "google_places:shell",
+        "comparison_price_max": null,
+        "comparison_price_min": null,
+        "comparison_price_per_gallon": null,
+        "currency": "USD",
+        "details": {},
+        "fetched_at": "2026-06-01T18:00:00+00:00",
+        "fuel_type": "premium",
+        "id": "gp-shell",
+        "location": {
+          "lat": 34.004,
+          "lng": -118.0
+        },
+        "membership_required": null,
+        "name": "Shell",
+        "octane": 93,
+        "octane_inference": null,
+        "open_now": null,
+        "payment_history": [],
+        "payment_inference": {
+          "basis": "source_reported",
+          "classification": "credit",
+          "confidence": "medium",
+          "reasons": [],
+          "spread": null
+        },
+        "payment_price_adjustment": "0",
+        "payment_type": "credit",
+        "price_per_gallon": "6.29",
+        "price_updated_at": "2026-06-01T17:50:00+00:00",
+        "rating": null,
+        "rating_source": null,
+        "review_count": null,
+        "source": "google_places",
+        "top_tier_brand": "Shell",
+        "unit": "US_gallon"
+      },
+      "station_key": "google_places:shell",
+      "top_tier_preferred_over": null,
+      "unavailable_reason": null
+    },
+    "on_my_route": {
+      "actual_fuel_cost": null,
+      "decision": null,
+      "extra_travel_minutes": null,
+      "generalized_trip_cost": null,
+      "station": null,
+      "station_key": null,
+      "top_tier_preferred_over": null,
+      "unavailable_reason": "requires_on_route_trip"
+    }
+  },
+  "top_tier_preference": null,
+  "warnings": [
+    "Opening status is unknown for 1 eligible stations; confirm hours before driving."
+  ]
+}

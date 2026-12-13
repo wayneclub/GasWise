@@ -28,9 +28,14 @@ Each item below was checked against source at the base commit. Items from the ex
 | P2 | All background workers run inside the API process and event loop: shared-cache maintenance, smart alerts, base collection, inventory patrol, collection notifications, demand refresh, vehicle warmup. | `app/bootstrap.py` `run_in_background(...)` calls |
 | P3 | Background workers depend on `SmartService` directly (`BaseCollection(smart)`, `InventoryPatrol(smart)`, `DemandQueryRefresh(smart)`), and `SmartService` carries mutable `base_collection` / `hot_refresh` attributes set by bootstrap. Acquisition is coupled to the interactive search service. | `app/bootstrap.py`, `services/pricing/smart.py` |
 | P4 | Progressive search jobs live in process memory (`max_jobs=100`). A second API instance cannot serve a poll for a job started elsewhere. | `services/pricing/progressive.py` |
-| P5 | Workers reach storage through a string-dispatched private call (`cache._db("configure_base_jobs", ...)`), bypassing the `cache_port.py` protocol. | `services/pricing/base_collection.py` |
-| P6 | Signing key and alert authorization live behind the "pricing cache" name, so security-relevant state looks disposable. | `postgres.py` `snapshot_signing_key`, `create_alert_installation` |
-| P7 | Frontend features are grouped by page (`decide/`, `my/`, `parts/`, `setup/`); reusable business components (vehicle switcher, station details, price history) live inside one page folder. | `frontend/src/features/*` |
+| P5 | `SharedPricingCache._db("name", ...)` (`getattr` dispatch) is called privately from `base_collection.py`, `demand_refresh.py`, `inventory_patrol.py` and the route `api/sources.py:150`. `domain/pricing/cache_port.py` declares only 8 of the store methods actually used (no `fail`, budgets, history, inventory, jobs, warm queries, hotspots). | V2-00 audit |
+| P6 | Signing key and alert authorization live behind the "pricing cache" name, so security-relevant state looks disposable. Without PostgreSQL the key is `secrets.token_bytes` per process, so snapshots break on restart. | `postgres.py:350`, `bootstrap.py:291` |
+| P7 | Frontend features are grouped by page; coupling is bidirectional (decide↔setup, my↔setup, my→decide, parts→my) and `App.tsx`/`ServiceTabs.tsx` import `features/setup` directly. Shared business components: `GarageVehicleSwitcher`, `StationDetails`, `PriceHistory`, `IdentityFields`, `VehiclePicker`, `LocationSearch`, `RefuelLog`, `LifeZones`, `PrivacyProfile`, `VehicleThumbnail`. | V2-00 audit |
+| P8 | `SearchService` and `SmartService` duplicate vehicle/fuel resolution and routing (destination choice, no-trip baseline, `select_prices`); smart search with estimated routes runs `SearchService` twice. Ranking is delegated, not duplicated. | `search.py:22-108`, `smart.py:147-158,249-326,400-405` |
+| P9 | `HotQueryRefresh` is dead in production (tests only); only `SourcePace` from `hot_refresh.py` is live. Bootstrap builds `DemandQueryRefresh` but stores it as `smart.hot_refresh` and serves it at `/hot-refresh`. | `bootstrap.py:320-326`, `source_gate.py:20,47` |
+| P10 | P2 list is longer: `probe_forever` (egress probe) and `top_tier.run` also run in the API loop. | `bootstrap.py:121,205` |
+
+Per-search storage touch (warm path): `observe_warm_query`, `read` per shared source; on miss `claim`/`save`/`fail`/`release`/`renew`; `nearby_inventory`, `mappings`, `observe` (large upsert), `payment_history`, budget `consume`/`cooldown`. AAA and route calls bypass the shared cache (gate TTL only). Method-to-module ownership for V2-02: response lease, jobs, warm queries, hotspots, patrol, budgets, collection events → acquisition; `observe`/`mappings` → stations + pricing; history → pricing; inventory → stations; `read_vehicle`/`write_vehicle` → vehicles; alert methods → alerts; `snapshot_signing_key` → security.
 
 Things that are already good and MUST be kept: the `contracts → domain → services → providers/api/app` direction and its tests (`tests/app/test_architecture.py`, `test_package_boundaries.py`); pure ranking (`domain/pricing/ranking.py`); source gate with coalescing, slots and circuit breakers; request budgets; acquisition context vars; signed snapshots; local-first identity vault; H3 cells.
 
@@ -134,7 +139,7 @@ Standard gate (every package): `npm run preflight` (or the backend + frontend co
 
 | ID | Package | Depends on | Status |
 | --- | --- | --- | --- |
-| V2-00 | Audit and baseline | — | todo |
+| V2-00 | Audit and baseline | — | done |
 | V2-01 | Module skeleton and architecture tests | 00 | todo |
 | V2-02 | Split storage by ownership | 01 | todo |
 | V2-03 | Stations and pricing modules, latest-price read model | 02 | todo |
@@ -179,12 +184,12 @@ Standard gate (every package): `npm run preflight` (or the backend + frontend co
 - Move collection, demand/hot refresh, patrol, source gate, circuit breaker, budgets into `modules/acquisition`.
 - Workers depend on acquisition ports (discover stations, fetch quotes), not on `SmartService` (P3). Remove `smart.base_collection` / `smart.hot_refresh` attributes.
 - Define capability ports (§3.7); register adapters by capability in bootstrap.
-- Merge `hot_refresh` and `demand_refresh` only if V2-00 shows overlap.
+- Delete `HotQueryRefresh` (dead, P9), move `SourcePace` next to `DemandQueryRefresh`, rename `smart.hot_refresh` to `demand_refresh` internally (keep the `/hot-refresh` HTTP path).
 - Done when: budgets, leases and failure tests pass unchanged; upstream calls per search ≤ baseline; no import of `smart` from acquisition.
 
 ### V2-05 Smart search workflow
 
-- Rebuild `SmartService` as `workflows/smart_search` with the stages in §3.6; `SearchService` route logic moves to `modules/trips`; ranking stays pure in `modules/recommendation`.
+- Rebuild `SmartService` as `workflows/smart_search` with the stages in §3.6; `SearchService` route logic moves to `modules/trips` and both search paths share one vehicle/fuel resolver and one route evaluator (P8); ranking stays pure in `modules/recommendation`.
 - Rerank paths must not call providers or acquisition.
 - Done when: golden outputs identical; rerank P95 < 100 ms on fixture size; SSE/progressive events unchanged.
 
@@ -241,13 +246,21 @@ Any agent (Claude, Codex, Cursor, Antigravity) MAY resume this work from this fi
 
 ## Handover
 
-- Branch: `main`. Base commit: `5015bfa`. Proposal commit: `1522e2a`.
-- Current package: **V2-00 in progress**.
-- Subtasks (disjoint scopes):
-  1. Audit of *to verify* items — read-only; result goes into §2 of this doc.
-  2. Golden behavior tests — `backend/tests/golden/` only.
-  3. Offline baseline script — `scripts/diagnostics/` + `scripts/README.md` only.
-- Done: proposal; P1–P7 verified.
-- Not done: V2-00 subtasks 1–3 not yet landed.
-- Tests run: `npm run docs:check` (0 errors).
-- Next action: if `backend/tests/golden/` or a baseline script exists uncommitted, run `cd backend && uv run pytest -q tests/golden` and the baseline script, review, then commit V2-00 and record the baseline JSON here.
+- Branch: `main`. Base commit: `5015bfa`. V2-00 landed in the commit that marks it `done` above.
+- Current package: **V2-01 next** (nothing in progress).
+- V2-00 results:
+  - Audit folded into §2 (P5–P10) and the V2-02/04/05 scopes.
+  - Golden tests: `backend/tests/golden/` (16 tests; 13 ranking cases, comparison, payment, smart search + rerank + upstream counts). Regenerate only on an intended behavior change: `GASWISE_UPDATE_GOLDEN=1 uv run pytest tests/golden`. Smart goldens mask timestamps (service uses `datetime.now`); domain goldens use a fixed clock. No fixture reaches decision `robust`.
+  - Baseline: `cd backend && uv run python ../scripts/diagnostics/architecture_baseline.py --runs 50` (fakes, in-memory store; call counts deterministic, latency machine-dependent).
+- Baseline at `847d8b8` (fixture workload: 3 stations, 1 ranked):
+
+| Metric | Value |
+| --- | --- |
+| Cold search | 4 provider calls, 20 store calls |
+| Warm search | 0 provider calls, 8 store calls (read 3, nearby_inventory 2, mappings 1, observe 1, payment_history 1); P50 5.1 ms, P95 5.6 ms |
+| Rerank | 0 provider, 0 store calls; P50 0.81 ms, P95 0.94 ms |
+| Frontend JS | 34 chunks, 305,620 B gzip total; vendor-react 64,857; MyPage 26,024; Decide 24,958 |
+
+- Tests run: `uv run pytest -q` 913 passed / 5 skipped; `tests/golden` stable over 5 runs; `ruff check gaswise tests` clean; `npm run preflight` passed; `npm run docs:check` 0 errors.
+- Known issues: `uv run ruff check ../scripts` reports 35 pre-existing errors in `scripts/research`, `scripts/smoke`, `scripts/tooling`; CI/preflight lint only `gaswise tests`, so AGENTS.md's command drifts from CI. Not in V2 scope; fix separately.
+- Next action: V2-01 — create `modules/`, `workflows/`, `infrastructure/`, `shared/` packages and add §3.3 rules to `backend/tests/app/test_architecture.py` with a legacy allow-list; no behavior moves. Suggested subtasks: (a) architecture-test rules, (b) frontend layer rule draft in `frontend/architecture.mjs` behind an allow-list.

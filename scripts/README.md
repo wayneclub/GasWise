@@ -42,6 +42,7 @@ uv run python ../scripts/smoke/smoke_public_specifications.py --help
 | `diagnostics/gasbuddy/probe_gasbuddy_browserless.py` | Compare clean HTTP transports; network and curl |
 | `diagnostics/source_reachability.py` | Matched local/server AAA and GasBuddy probes; safe response metadata only |
 | `diagnostics/egress_lanes.py` | Prove each pricing egress lane with an HTTPS 200 and a US location; proxy credentials are redacted |
+| `diagnostics/architecture_baseline.py` | Offline V2-00 baseline: warm Smart search/rerank P50/P95, provider and shared-store calls per search on `tests/support` fakes, frontend per-chunk gzip size; JSON to stdout, no network (`--skip-frontend`, `--runs`) |
 | `diagnostics/pricing_baseline.py` | Repeat the browser's Smart search request and report latency, per-source quote counts, coverage and upstream calls |
 | `diagnostics/gasbuddy/probe_gasbuddy_session.py` | Compare browser loading and session HTTP; Playwright and Chrome |
 | `diagnostics/waze/check_waze_browser.py` | Browser endpoint probe; Playwright and Chrome |
