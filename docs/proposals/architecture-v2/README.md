@@ -2,265 +2,271 @@
 
 > Status: active work. Last updated: 2026-12-13.
 
-Base commit: `5015bfa`. Scope: backend, frontend, data, runtime. This proposal is a **staged redesign**, not a rewrite: architecture, ownership and execution boundaries may change; validated algorithms, provider parsers, data, tests and privacy safeguards are kept and moved.
+Base commit: `5015bfa`. Scope: backend, frontend, data, runtime. This is a **staged redesign**, not a rewrite: module boundaries, data ownership and execution boundaries change; validated algorithms, provider parsers, data, tests and privacy safeguards are kept and moved.
 
-Current structure is owned by [../../architecture/core/service-architecture.md](../../architecture/core/service-architecture.md). This doc only describes the target and the work orders to get there.
+Current structure is owned by [../../architecture/core/service-architecture.md](../../architecture/core/service-architecture.md). This proposal describes only the target and the work orders. Revision 2 (2026-12-13) incorporates an external design review; every finding was re-checked against source before inclusion.
+
+| Doc | Owns |
+| --- | --- |
+| This file | Goals, verified problems, modules, contracts, work packages, rollback, coordination, handover |
+| [data.md](data.md) | Table ownership, transactions, pricing pipeline, cache spec, migrations |
+| [runtime.md](runtime.md) | Acquisition vs provider runtime, process-local state, roles, search lifecycle, privacy, observability, deployment |
+| [frontend.md](frontend.md) | Frontend layers, state ownership, persistence compatibility |
 
 ## 1. Goals and non-goals
 
-Goals (3–5 year horizon):
+Goals (3–5 year horizon): a new provider, recommendation policy, background job or domain touches one module plus registration; facts, read models, derived results, caches and operational state are owned separately; background acquisition cannot starve interactive traffic; price-correctness invariants live in one domain; an agent can work inside one module behind a small, test-enforced surface.
 
-- New capability (provider, recommendation policy, background job, domain such as maintenance or EV) touches one module plus its registration, not five layers.
-- Fact records, read models, derived results, caches and operational state are stored and owned separately.
-- Background acquisition cannot starve interactive API traffic.
-- Price correctness invariants are enforced in one domain, not per route or per UI.
-- An agent can work inside one module with a small, test-enforced public surface.
-
-Non-goals (until measurement justifies them): microservices, Kafka/RabbitMQ, Redis, Kubernetes, PostGIS, event sourcing, a rewrite in another language, a new frontend global store, a generic "energy" abstraction for EV.
+Non-goals until measurement justifies them: microservices, Kafka/RabbitMQ, Redis, Kubernetes, PostGIS, event sourcing, a language rewrite, a new frontend global store, a generic "energy" abstraction for EV, a generic plugin framework.
 
 ## 2. Verified current problems
 
-Each item below was checked against source at the base commit. Items from the external graph review that were not confirmed are listed as *to verify* in V2-00.
+All items verified against source at `ac890c8`; evidence in the linked spec.
 
 | # | Finding | Evidence |
 | --- | --- | --- |
-| P1 | One storage class owns every domain's persistence: base jobs, price history, payment history, vehicles, alert installations/watches/inbox, snapshot signing key, plus mixins for collection events, warm queries, hotspot coverage and station inventory. | `providers/storage/postgres.py` (901 lines, `PostgresPricingCache(CollectionEvents, WarmQueries, HotspotCoverage, StationInventory)`) |
-| P2 | All background workers run inside the API process and event loop: shared-cache maintenance, smart alerts, base collection, inventory patrol, collection notifications, demand refresh, vehicle warmup. | `app/bootstrap.py` `run_in_background(...)` calls |
-| P3 | Background workers depend on `SmartService` directly (`BaseCollection(smart)`, `InventoryPatrol(smart)`, `DemandQueryRefresh(smart)`), and `SmartService` carries mutable `base_collection` / `hot_refresh` attributes set by bootstrap. Acquisition is coupled to the interactive search service. | `app/bootstrap.py`, `services/pricing/smart.py` |
-| P4 | Progressive search jobs live in process memory (`max_jobs=100`). A second API instance cannot serve a poll for a job started elsewhere. | `services/pricing/progressive.py` |
-| P5 | `SharedPricingCache._db("name", ...)` (`getattr` dispatch) is called privately from `base_collection.py`, `demand_refresh.py`, `inventory_patrol.py` and the route `api/sources.py:150`. `domain/pricing/cache_port.py` declares only 8 of the store methods actually used (no `fail`, budgets, history, inventory, jobs, warm queries, hotspots). | V2-00 audit |
-| P6 | Signing key and alert authorization live behind the "pricing cache" name, so security-relevant state looks disposable. Without PostgreSQL the key is `secrets.token_bytes` per process, so snapshots break on restart. | `postgres.py:350`, `bootstrap.py:291` |
-| P7 | Frontend features are grouped by page; coupling is bidirectional (decide↔setup, my↔setup, my→decide, parts→my) and `App.tsx`/`ServiceTabs.tsx` import `features/setup` directly. Shared business components: `GarageVehicleSwitcher`, `StationDetails`, `PriceHistory`, `IdentityFields`, `VehiclePicker`, `LocationSearch`, `RefuelLog`, `LifeZones`, `PrivacyProfile`, `VehicleThumbnail`. | V2-00 audit |
-| P8 | `SearchService` and `SmartService` duplicate vehicle/fuel resolution and routing (destination choice, no-trip baseline, `select_prices`); smart search with estimated routes runs `SearchService` twice. Ranking is delegated, not duplicated. | `search.py:22-108`, `smart.py:147-158,249-326,400-405` |
-| P9 | `HotQueryRefresh` is dead in production (tests only); only `SourcePace` from `hot_refresh.py` is live. Bootstrap builds `DemandQueryRefresh` but stores it as `smart.hot_refresh` and serves it at `/hot-refresh`. | `bootstrap.py:320-326`, `source_gate.py:20,47` |
-| P10 | P2 list is longer: `probe_forever` (egress probe) and `top_tier.run` also run in the API loop. | `bootstrap.py:121,205` |
+| P1 | `PostgresPricingCache` (901 lines + 4 mixins) owns persistence for every domain | `providers/storage/postgres.py:93` |
+| P2 | All background work runs in the API process and loop, sharing one 10-connection pool: cache maintenance, alerts, base collection, patrol, notifications, demand refresh, vehicle warmup, egress probe, top-tier refresh | `app/bootstrap.py:121,205,265-326`; runtime.md §2 |
+| P3 | Workers depend on `SmartService` (`BaseCollection(smart)`, `InventoryPatrol(smart)`, `DemandQueryRefresh(smart)`); bootstrap sets `smart.base_collection` / `smart.hot_refresh` | `bootstrap.py:179-326` |
+| P4 | Progressive jobs are process-local; a poll on another instance returns 404 | `services/pricing/progressive.py:28`, `api/smart.py:44` |
+| P5 | `SharedPricingCache._db("name")` `getattr` dispatch used by `base_collection`, `demand_refresh`, `inventory_patrol` and route `api/sources.py:150`; `cache_port.py` declares 8 of the methods actually used | `services/pricing/shared_cache.py:57` |
+| P6 | Signing key and alert authorization sit behind the "pricing cache" name; without DB the key is random per process; no key rotation | `pg:350`, `bootstrap.py:291`, `signer.py` |
+| P7 | Peer frontend features import each other (decide↔setup, my↔setup, my→decide, parts→my/setup). Top-level composition (`App.tsx`, `ServiceTabs.tsx`) is legitimate and not counted | frontend.md §1 |
+| P8 | `SearchService` and `SmartService` duplicate vehicle/fuel resolution and routing; smart search with estimated routes runs `SearchService` twice | `search.py:22-108`, `smart.py:147-326` |
+| P9 | `HotQueryRefresh` is dead in production; `DemandQueryRefresh` is stored as `smart.hot_refresh` | `bootstrap.py:320`, `source_gate.py:20` |
+| P10 | `quotes` (latest candidate per source/station/grade/payment/condition) is written but never read; serving merges `query_cache` blobs in memory | data.md §1 |
+| P11 | No lease fencing; an expired base-job owner can still finish; NULL `reported_at` blocks a newer fetch from updating `quotes` | data.md §1 |
+| P12 | No station merge/alias handling; no versioned migrations (schema re-applied each boot, including a data backfill) | data.md §1, §7 |
+| P13 | `warm_queries.raw_key` persists search viewport/coordinates in plaintext for 14 days | `providers/storage/warm_queries.py:5`, `services/pricing/discovery.py:78,175` |
+| P14 | No request id, structured logs or metrics; only `timings_ms` and collection runs | runtime.md §6 |
+| P15 | Payment change is handled by rerank only; the backend warns that only originally collected quotes are available | `smart.py:410` |
+| P16 | Frontend: duplicated vehicle/MPG fallback rules, two "active vehicle" notions, backup format v1 not evolvable, unguarded IndexedDB upgrades, frontend-only staleness rule | frontend.md §1 |
+| P17 | Every push to `main` deploys to production | `.github/workflows/docker.yml:118` |
 
-Per-search storage touch (warm path): `observe_warm_query`, `read` per shared source; on miss `claim`/`save`/`fail`/`release`/`renew`; `nearby_inventory`, `mappings`, `observe` (large upsert), `payment_history`, budget `consume`/`cooldown`. AAA and route calls bypass the shared cache (gate TTL only). Method-to-module ownership for V2-02: response lease, jobs, warm queries, hotspots, patrol, budgets, collection events → acquisition; `observe`/`mappings` → stations + pricing; history → pricing; inventory → stations; `read_vehicle`/`write_vehicle` → vehicles; alert methods → alerts; `snapshot_signing_key` → security.
-
-Things that are already good and MUST be kept: the `contracts → domain → services → providers/api/app` direction and its tests (`tests/app/test_architecture.py`, `test_package_boundaries.py`); pure ranking (`domain/pricing/ranking.py`); source gate with coalescing, slots and circuit breakers; request budgets; acquisition context vars; signed snapshots; local-first identity vault; H3 cells.
+Kept as-is: the existing layer rules and their tests; pure ranking; `SourceGate`/`CircuitBreaker`/`RequestBudget`; acquisition context vars; single-transaction ingestion with live-lease guard; idempotent `quote_history`; signed snapshots; local-first identity vault; H3 cells; OpenAPI contract.
 
 ## 3. Target architecture
 
-### 3.1 Modules (bounded contexts)
+### 3.1 Modules
 
 | Module | Owns | Moves from |
 | --- | --- | --- |
-| `stations` | Canonical station id, provider crosswalk, inventory, open/closed evidence | `domain/pricing/identity.py`, `providers/storage/inventory.py`, `services/pricing/discovery.py`, station part of `source_merge.py` |
-| `pricing` | Quote observations, latest-price read model, history, payment terms, price quality | `domain/pricing/{comparison,payment,grades,trend_analysis}.py`, `services/pricing/shared_cache.py`, history SQL |
-| `trips` | Route estimates, detour distance/time, route cache | `domain/pricing/route_estimates.py`, route parts of `search.py`/`smart.py`, `providers/google/routes.py` |
+| `stations` | Canonical id, crosswalk, inventory, discovery cells, aliases | `domain/pricing/identity.py`, `providers/storage/inventory.py`, `services/pricing/discovery.py`, station half of `source_merge.py` |
+| `pricing` | Quote facts, latest candidates, eligibility, comparison, payment, history | `domain/pricing/{comparison,payment,grades,trend_analysis}.py`, history SQL |
+| `trips` | Routes, detour, route cache, geocoding | `route_estimates.py`, route parts of `search.py`/`smart.py`, `providers/google/routes.py` |
 | `recommendation` | Pure cost, ranking, strategies, explanations | `domain/pricing/{ranking,fuel,top_tier}.py` |
-| `vehicles` | Catalog, VIN/plate, fuel spec, evidence | `domain/vehicles`, `services/vehicles`, `providers/vehicles`, vehicle SQL |
-| `parts` | Part identity, cross-reference, fitment evidence | `providers/parts`, `contracts/parts.py`, `api/parts.py` |
-| `alerts` | Installations, watches, policy, dedupe, delivery | `domain/pricing/alerts.py`, `services/pricing/alerts.py`, alert SQL, `providers/notifications` |
-| `acquisition` | Collection plans, jobs, leases, budgets, source health, demand/hot refresh, patrol | `services/pricing/{base_collection,demand_refresh,hot_refresh,inventory_patrol,source_gate,circuit_breaker}.py`, `providers/storage/{request_budget,collection_events,hotspot_coverage}.py` |
+| `vehicles` | Catalog, VIN/plate, fuel spec | `domain|services|providers/vehicles` |
+| `parts` | Part identity, cross-reference, fitment evidence | `providers/parts`, `api/parts.py` |
+| `alerts` | Installations, watches, policy, dedupe, delivery | `domain|services/pricing/alerts.py`, `providers/notifications` |
+| `acquisition` | **What/when/where** to fetch public data: base collection, hotspots, demand refresh, patrol, collection events | `services/pricing/{base_collection,demand_refresh,inventory_patrol,collection_notifications}.py`, `hotspot_coverage.py`, `warm_queries.py`, `collection_events.py` |
 
-Workflows (`workflows/smart_search`, `workflows/offline_pack`) compose modules; they own no tables.
+`infrastructure/provider_runtime` owns **how** any external call runs (slots, coalescing, breakers, budgets, egress, response cache, telemetry); see runtime.md §1. `HotQueryRefresh` is deleted, not moved.
+
+Workflows (`workflows/smart_search`, `workflows/offline_pack`) compose modules and may hold a unit of work; they own no tables.
 
 ### 3.2 Package layout
 
 ```text
 backend/gaswise/
 ├── main.py
-├── app/            # settings, bootstrap (composition root), runtime roles: api, worker
+├── app/             # settings, composition root, runtime roles
 ├── modules/<name>/
-│   ├── public.py   # the ONLY import surface for other modules
-│   ├── domain/     # pure rules, no I/O
+│   ├── public/      # types.py, queries.py, commands.py — the only cross-module surface
+│   ├── domain/      # pure; no I/O
 │   ├── application/
-│   ├── ports.py
-│   ├── adapters/   # postgres/, providers/
-│   └── api.py      # FastAPI router (optional)
+│   ├── adapters/    # postgres/, providers/, query adapters
+│   └── api.py       # router (optional)
 ├── workflows/
-├── contracts/      # HTTP schemas (unchanged public OpenAPI)
-├── infrastructure/ # db pool, http transports, provider runtime, scheduling, observability
-└── shared/         # geo, units, clock, errors
+├── contracts/       # HTTP schemas (public OpenAPI unchanged)
+├── infrastructure/  # database, migrations, http, provider_runtime, security, observability
+└── shared/          # geo, units, clock, errors
 ```
 
-Small modules MAY skip layers they do not need.
+Small modules MAY omit layers they do not need.
 
-### 3.3 Dependency rules (test-enforced)
+### 3.3 Dependency DAG
 
-- A module MAY import another module only via `gaswise.modules.<other>.public`.
-- `modules/*/domain` MUST NOT import FastAPI, asyncpg, httpx, `infrastructure`, `app`, or another module's non-public code.
-- `application` MUST NOT run SQL against tables owned by another module.
-- `infrastructure` and `shared` MUST NOT import `modules`, `workflows` or `app`.
-- Only `app/` constructs adapters. No cycles between modules.
+| Module | May depend on (public only) |
+| --- | --- |
+| stations | — |
+| vehicles | — |
+| trips | — |
+| pricing | stations (types, queries) |
+| recommendation | pricing, trips, vehicles (**types only**) |
+| parts | vehicles (types, queries) |
+| alerts | pricing, stations (types, queries) |
+| acquisition | stations, pricing (types, commands for ingestion) |
+| workflows | any module's public surface |
+| app | everything |
 
-### 3.4 Data classes
+Rules (enforced by `tests/app/test_architecture.py`, including function-local imports):
 
-| Class | Examples | Rule |
-| --- | --- | --- |
-| L1 fact records | Station identity, quote observations, vehicle/fitment evidence | Never dropped by cache maintenance |
-| L2 read models | Latest valid price, daily stats, regional average | Rebuildable from L1; latest-price updated in the write transaction |
-| L3 derived | Route cost, rankings, alert decisions | Computed, not stored long term |
-| L4 ephemeral | Upstream responses, in-flight requests | Free to evict |
-| Operational / security | Budgets, jobs, leases, subscriptions, signing keys | Owned by `acquisition` / `alerts` / `infrastructure.security`; never treated as cache |
+- Cross-module imports go only to `modules.<other>.public.{types,queries,commands}`; nothing else in another module is importable.
+- `public/types.py` holds plain data (dataclasses/pydantic) and MUST NOT import `application` or `adapters`. A `domain/` package may import another module's `public.types` only.
+- `public/queries.py` and `commands.py` declare protocols; implementations live in `application/` and are wired in `app/`.
+- `infrastructure` and `shared` import no module, workflow or app.
+- No cycles between modules; the matrix above is the allow-list, changes need a proposal edit.
+- HTTP contracts stay in `contracts/`; modules map to/from them in `api.py`.
 
-Same PostgreSQL database and existing tables at first; ownership is introduced through per-module repositories. Schema-level moves come later and only with migration + rollback scripts.
+### 3.4 Data, pricing, cache
+
+Specified in [data.md](data.md): table ownership, unit-of-work boundaries, authorized cross-owner read joins, lease fencing, the `quote_history` → `quotes` → query-time eligibility pipeline, the cache matrix, and migration policy (versioned runner, expand → migrate → contract).
 
 ### 3.5 Price correctness invariants (owned by `pricing.domain`)
 
-A quote carries station, grade, payment terms, source, reported time and fetched time. Station existence MUST NOT imply a valid price. Re-fetching an old quote MUST NOT advance `price_updated_at`. Cash, credit and member prices MUST NOT be compared as one. Unknown, stale or conflicting quotes MUST NOT be presented as valid. History MUST NOT invent dates or values.
+A quote carries station, grade, payment terms, purchase condition, source, `reported_at` and `fetched_at`. Station existence MUST NOT imply a valid price. Re-fetching an old quote MUST NOT advance `reported_at`. Cash, credit and member prices MUST NOT be compared as one. Freshness is evaluated at query time; unknown, stale or conflicting quotes MUST NOT be presented as valid. History MUST NOT invent dates or values.
 
-### 3.6 Smart search workflow
+### 3.6 Runtime, search lifecycle, privacy, observability
 
-Stages: resolve context → read stations and latest prices → evaluate coverage/freshness → conditional acquisition (budget-gated) → routes → recommendation engine → deliver result with quality, coverage and signed snapshot. Recompute is dependency-aware: sort/time-value/payment changes only rerank; vehicle or destination changes refetch only what they invalidate. Existing `rerank` and snapshot behavior is the baseline.
+Specified in [runtime.md](runtime.md).
 
-### 3.7 Provider runtime
+### 3.7 Provider capability ports
 
-Capability ports instead of one provider interface: `StationDiscoveryPort`, `FuelQuotePort`, `RegionalPricePort`, `RouteProviderPort`, `VehicleCatalogPort`, `PartsCatalogPort`, `FitmentEvidencePort`. One execution runtime (budget, concurrency, single-flight, timeout, circuit breaker, backoff, telemetry) built by **consolidating** `SourceGate`, `CircuitBreaker`, `RequestBudget` and acquisition context — not a second parallel system. Per-source policies stay per-source.
+`StationDiscoveryPort`, `FuelQuotePort`, `RegionalPricePort`, `RouteProviderPort`, `VehicleCatalogPort`, `PartsCatalogPort`, `FitmentEvidencePort`, each in its owning module's `public`. Adapters implement only what they support. Per-source policies (deadlines, pacing, ramp) remain per source inside provider runtime.
 
-### 3.8 Runtime roles
+### 3.8 Frontend
 
-Same image, role chosen by setting: `api` (interactive) and `worker` (collection, refresh, patrol, alerts, notifications). Default deployment keeps a single combined role until V2-07 ships, so nothing changes in production by accident. Coordination stays in PostgreSQL (existing claim/lease rows). Multi-instance API is blocked on P4.
+Specified in [frontend.md](frontend.md).
 
-### 3.9 Frontend
+## 4. Open decisions
 
-```text
-frontend/src/
-├── app/       # providers, routing, layouts
-├── pages/     # fuel, garage, parts, settings
-├── widgets/   # station-details, price-history-chart, recommendation-board, refuel-log
-├── features/  # search-fuel, select-vehicle, resolve-vin, watch-price, record-refuel, ...
-├── entities/  # station, vehicle, quote, trip, part, refuel, profile, alert
-└── shared/    # ui, api (generated client), storage, crypto, i18n, utils
-```
+| ID | Decision | Default until decided | Owner |
+| --- | --- | --- | --- |
+| D1 | `quote_history` retention beyond 90 days | 90 days | Product owner |
+| D2 | Coarsen `warm_queries.raw_key` coordinates | Investigate in V2-04b | Owner + V2-04b |
+| D3 | Station canonical-id change handling | Alias table, resolve on read | V2-03 |
+| D4 | Circuit breaker / coalescing across processes | Per process, bounded by DB budget | V2-07 |
+| D5 | Progressive search session across instances | Single API instance | Owner before any multi-instance deploy |
+| D6 | Signing-key rotation | Key ids, verify current + previous | V2-06 |
 
-Import direction: `app → pages → widgets → features → entities → shared`, enforced in `frontend/architecture.mjs`. IndexedDB schema, identity vault, encrypted backups and offline packs MUST stay compatible. No new global store; TanStack Query only if the existing client is shown to lack cancellation/dedupe/staleness.
+## 5. Verification architecture
 
-### 3.10 Privacy
+### 5.1 Benchmarks
 
-Private data (garage, vehicle identity, refuel log, preferences, home areas) stays local. Server may *process* trip endpoints and VINs but MUST NOT persist them into shared caches, job payloads, telemetry or error messages. Signed snapshots are integrity, not confidentiality. Signing keys MUST survive restarts.
+| Tier | Setup | Purpose | Status |
+| --- | --- | --- | --- |
+| Deterministic | Fakes, in-memory store (`scripts/diagnostics/architecture_baseline.py`) | Code paths, call counts | Landed in V2-00 |
+| Infrastructure | Real PostgreSQL (compose), fake providers with injected latency/failure | SQL time, pool wait, concurrency, contention | V2-00b |
+| Controlled live | Real providers under a small fixed budget, owner-run | Real latency, first-result time | Owner-triggered, before V2-05 and at V2-09 |
 
-## 4. Work packages
+Scenarios: cold, warm, partial cache, stale cache, concurrent same area, different areas, rerank, provider timeout/refusal, background contention, frontend slow 3G/offline. SQL is judged by time, rows scanned and pool wait, not only query count. All comparisons use identical radius, candidate count, coverage and freshness.
 
-Each package is independently shippable and reversible (revert its commits), keeps public HTTP/OpenAPI unchanged unless stated, and is done only when its verification passes on `main`. After each package: fold shipped structure into `docs/architecture/`, update the Handover below.
+### 5.2 Acceptance targets (calibrated against V2-00/00b baselines)
 
-Standard gate (every package): `npm run preflight` (or the backend + frontend commands in `AGENTS.md`) and `npm run docs:check`.
+| Metric | Target |
+| --- | --- |
+| Warm search P95 (infra tier) | −30% vs baseline, or non-regression (≤ +5%) if profiling shows no headroom |
+| Upstream calls per search at equal coverage | −30%, or non-regression with evidence |
+| Rerank P95, backend, fixture of 200 candidates | ≤ 100 ms, zero provider and store calls |
+| API P95 under background collection | ≤ +10% vs idle |
+| Main-route gzip JS | ≤ baseline; parts/garage lazy |
+| Correctness | Goldens unchanged except listed intended fixes |
+| Failure | No fabricated price, no budget overrun, bounded waits |
+| Local data | v1 backups and current IndexedDB fixtures restore without loss |
+
+### 5.3 Goldens
+
+Goldens pin current behavior. A golden may change only in a commit that names it as an intended fix (e.g. P11 NULL `reported_at`, P15 payment acquisition) and updates the expected file with `GASWISE_UPDATE_GOLDEN=1`.
+
+### 5.4 Extensibility proofs (V2-10)
+
+Judged by the **second** extension's diff:
+
+| Proof | First | Second (the real test) |
+| --- | --- | --- |
+| Price provider | Fixture provider with a new schema | Second fixture with different ids, payment terms, missing `reported_at`, pagination and partial failure |
+| Recommendation | New strategy | Second strategy using different decision inputs |
+| Background job | New job | — (must reuse budget, lease fencing, cancellation, telemetry with no runtime edits) |
+| Frontend | New feature reusing select-vehicle, select-location, station entity | — (no edits to unrelated features) |
+
+Public contract additions are allowed; edits to unrelated modules are not. No generic plugin registry to satisfy a diff limit.
+
+## 6. Work packages
+
+Standard gate per package: `npm run preflight` and `npm run docs:check`; plus the package's own checks. After each package: fold shipped structure into `docs/architecture/`, update this table and the Handover.
 
 | ID | Package | Depends on | Status |
 | --- | --- | --- | --- |
-| V2-00 | Audit and baseline | — | done |
-| V2-01 | Module skeleton and architecture tests | 00 | todo |
-| V2-02 | Split storage by ownership | 01 | todo |
-| V2-03 | Stations and pricing modules, latest-price read model | 02 | todo |
-| V2-04 | Acquisition module and unified provider runtime | 02 | todo |
-| V2-05 | Smart search workflow and recommendation engine | 03, 04 | todo |
-| V2-06 | Vehicles, parts, alerts modules | 02 | todo |
-| V2-07 | Runtime role split (api / worker) and shared progressive jobs | 04 | todo |
-| V2-08 | Frontend layer restructure | — | todo |
-| V2-09 | Performance pass against baseline | 05, 07, 08 | todo |
-| V2-10 | Extensibility proofs | 05, 06 | todo |
-| V2-11 | Legacy removal and doc governance | all | todo |
+| V2-00 | Audit and deterministic baseline | — | done |
+| V2-00b | Observability baseline and infrastructure benchmark | 00 | todo |
+| V2-01 | Module skeleton, public-surface layout and dependency tests | 00 | todo (awaiting revision 2 approval) |
+| V2-02 | Typed repositories, unit of work, migration runner | 01 | todo |
+| V2-03 | Stations and pricing pipeline (`quotes` read path behind flag, aliases) | 02, 00b | todo |
+| V2-04a | Provider runtime consolidation | 02 | todo |
+| V2-04b | Acquisition module, lease fencing, decouple from `SmartService` | 04a | todo |
+| V2-05 | Search workflow, trips, recommendation, recompute rules | 03, 04b | todo |
+| V2-06 | Vehicles, parts, alerts modules; signing-key rotation | 02 | todo |
+| V2-07 | Runtime roles and cross-process tests | 04b, 00b | todo |
+| V2-08 | Frontend layers and state ownership | 00 | todo (parallelizable) |
+| V2-09 | Performance verification | 05, 07, 08 | todo |
+| V2-10 | Extensibility proofs | 05, 06, 08 | todo |
+| V2-11 | Legacy removal and doc adoption | all | todo |
 
-### V2-00 Audit and baseline
+**V2-00b** — Request-id middleware, structured JSON request/job log with stage timings and redaction test (runtime.md §6); infra benchmark script against compose PostgreSQL with latency-injecting fakes covering §5.1 scenarios; record numbers in Handover. Done when: logs show stage timings for search and a base job; redaction test passes; infra baseline recorded.
 
-- Confirm or reject the *to verify* items: duplicated responsibility between `search.py` and `smart.py`; `hot_refresh.py` vs `demand_refresh.py` overlap; which SQL runs per search; frontend cross-feature imports.
-- Add golden fixtures: fixed station/quote/route inputs → recorded ranking and smart-result output (`backend/tests/golden/`).
-- Add a baseline script under `scripts/` measuring, on fixtures with fake providers: warm search latency, rerank latency, SQL query count per search, upstream calls per search; frontend bundle size per route.
-- Done when: golden tests pass at base commit; baseline numbers are recorded in this proposal's Handover (not in `architecture/`).
+**V2-01** — Create `modules/*/public/`, `workflows/`, `infrastructure/`, `shared/`; encode §3.3 matrix in architecture tests with a shrinking legacy allow-list. No behavior moves. Done when: a deliberate violation (bad module edge, domain importing application, infra importing module) fails the suite.
 
-### V2-01 Module skeleton and architecture tests
+**V2-02** — Repositories per data.md §2 sharing one pool; `UnitOfWork` for ingestion and job completion; typed ports replace all `_db("…")` calls (P5); `PostgresPricingCache` becomes a delegating facade; migration runner with `schema.sql` as 0001 and the boot backfill moved to a one-off migration. Done when: integration tests pass on PostgreSQL; no `_db(` remains; facade has no SQL.
 
-- Create `modules/`, `workflows/`, `infrastructure/`, `shared/` packages and the rules in §3.3 as tests in `tests/app/test_architecture.py` (allow-list for legacy packages until removed).
-- Move nothing behaviorally; at most move `shared` helpers (geo, clock).
-- Done when: a deliberately bad import in a scratch test fails the suite; all existing tests pass.
+**V2-03** — Move stations/pricing code; invariant tests (§3.5); fix NULL `reported_at` guard (intended golden change); authorized `stations ⋈ quotes` query adapter; search reads `quotes` behind `GASWISE_QUOTES_READ_MODEL` (default off) with old path kept; alias table (D3) via expand migration; projection rebuild script. Done when: goldens equal with flag on and off; infra warm-search ≤ baseline with flag on.
 
-### V2-02 Split storage by ownership
+**V2-04a** — Move `SourceGate`, breakers, budgets, egress and `query_cache` access into `infrastructure/provider_runtime` with an `execute(source, purpose, call)` port; capability ports registered in `app/`. No behavior change. Done when: budget/breaker/egress tests pass unchanged.
 
-- Split `PostgresPricingCache` into repositories: `StationRepository`, `QuoteRepository`/`PriceHistoryRepository`, `AcquisitionRepository` (jobs, budgets, events, hotspots), `VehicleRepository`, `AlertRepository`, `SigningKeyStore`, all sharing one pool and a unit-of-work helper for multi-table transactions.
-- Keep `PostgresPricingCache` as a thin facade delegating to them until callers migrate. Remove `_db("name", ...)` string dispatch (P5).
-- No SQL schema change.
-- Done when: integration tests against PostgreSQL pass unchanged; each repository has its own test file; facade has no logic.
+**V2-04b** — Acquisition module; workers depend on acquisition ports, not `SmartService` (P3); delete `HotQueryRefresh`, rename internal `hot_refresh` → `demand_refresh` (keep `/hot-refresh` path); `lease_generation` fencing (expand migration); investigate D2. Done when: stale-owner-finish test fails before and passes after; no import of smart workflow from acquisition.
 
-### V2-03 Stations and pricing modules
+**V2-05** — `workflows/smart_search` with runtime.md §4 stages; one vehicle/fuel resolver and route evaluator for both search paths (P8); rerank returns `acquisition_needed` instead of silently reusing (P15, intended change); progressive `cancelled` state and supersede. Done when: goldens equal except listed changes; rerank target met; SSE/progressive events backward compatible.
 
-- Move identity/inventory/discovery into `modules/stations`; comparison/payment/grades/trend/quality into `modules/pricing/domain`.
-- Codify §3.5 invariants as pure tests.
-- Introduce the latest-valid-price read path used by search; update it in the same transaction as quote writes.
-- Done when: golden tests identical; invariant tests pass; search SQL count ≤ baseline.
+**V2-06** — Vehicles, parts (fitment judgment in domain, scraping in adapters), alerts (cross-installation access test) modules; signing-key ids and rotation (D6). Done when: module tests pass; old snapshots verify across one rotation.
 
-### V2-04 Acquisition and provider runtime
+**V2-07** — `GASWISE_ROLE`; split pools; single owner of sessions/browser workers; cross-process tests (runtime.md §3). Production default stays `all`; enabling split needs owner go-ahead. Done when: cross-process tests pass; contention target met on infra tier.
 
-- Move collection, demand/hot refresh, patrol, source gate, circuit breaker, budgets into `modules/acquisition`.
-- Workers depend on acquisition ports (discover stations, fetch quotes), not on `SmartService` (P3). Remove `smart.base_collection` / `smart.hot_refresh` attributes.
-- Define capability ports (§3.7); register adapters by capability in bootstrap.
-- Delete `HotQueryRefresh` (dead, P9), move `SourcePace` next to `DemandQueryRefresh`, rename `smart.hot_refresh` to `demand_refresh` internally (keep the `/hot-refresh` HTTP path).
-- Done when: budgets, leases and failure tests pass unchanged; upstream calls per search ≤ baseline; no import of `smart` from acquisition.
+**V2-08** — frontend.md §2–§5 in small commits (one slice per commit). Done when: frontend.md §6 acceptance passes.
 
-### V2-05 Smart search workflow
+**V2-09** — Profile against 00/00b under identical workload; fix measured bottlenecks only. Done when: §5.2 targets met or justified.
 
-- Rebuild `SmartService` as `workflows/smart_search` with the stages in §3.6; `SearchService` route logic moves to `modules/trips` and both search paths share one vehicle/fuel resolver and one route evaluator (P8); ranking stays pure in `modules/recommendation`.
-- Rerank paths must not call providers or acquisition.
-- Done when: golden outputs identical; rerank P95 < 100 ms on fixture size; SSE/progressive events unchanged.
+**V2-10** — §5.4. **V2-11** — remove facades, allow-lists, legacy packages and flags; rewrite `docs/architecture/`; delete this proposal.
 
-### V2-06 Vehicles, parts, alerts
+## 7. Compatibility and rollback
 
-- Move each into its module with its repository from V2-02. Parts: separate fitment evidence judgment (domain) from scraping adapters.
-- Alerts: authorization checks stay token-hash based; add a cross-installation access test.
-- Done when: module tests pass; no cross-module private imports.
+Packages build on each other, so they are **not** independently revertible. Rollback is by compatibility:
 
-### V2-07 Runtime roles
+| Change type | Rollback |
+| --- | --- |
+| Pure code move | Revert to the previous commit; facades keep old import paths until V2-11 |
+| Module API replacement | Facade or adapter keeps the old contract during transition |
+| Schema change | Expand → migrate → contract across separate deploys; the previous image MUST run on the expanded schema; no destructive down migrations |
+| New read model | Behind a flag, old path kept until verified in production |
+| Runtime split | Set `GASWISE_ROLE=all` |
+| Browser storage | Versioned upgrade + restore test from old backups; no DB renames |
 
-- `GASWISE_ROLE=all|api|worker` (default `all`). `api` starts no collectors; `worker` serves only health.
-- Move progressive job state to PostgreSQL (or sticky routing documented as a deliberate choice) to fix P4.
-- Update `compose.yaml` / `infra/` with an optional worker service; production change requires owner approval.
-- Done when: role tests prove which loops start; API P95 under background load within 10% of idle on the baseline script.
+## 8. Coordination protocol
 
-### V2-08 Frontend restructure
+Any agent (Claude, Codex, Cursor, Antigravity) MAY resume from this file and its siblings.
 
-- Introduce `app/pages/widgets/features/entities/shared` folders; move components per §3.9 in small batches (one widget or feature per commit).
-- Extend `frontend/architecture.mjs` with layer direction rules.
-- Route-level lazy loading for parts and garage.
-- Done when: typecheck, lint, tests, gateway tests pass; IndexedDB migration tests pass; mobile + desktop visual check; main route JS ≤ baseline.
-
-### V2-09 Performance pass
-
-- Profile against V2-00 baseline under identical coverage and freshness. Fix only measured bottlenecks (EXPLAIN ANALYZE, indexes, batching, route reuse).
-- Done when: results recorded; correctness golden tests unchanged.
-
-### V2-10 Extensibility proofs
-
-- A: fixture-backed test provider implementing `FuelQuotePort` — diff touches only adapter, registration, tests.
-- B: a second recommendation policy — no changes in acquisition, storage or other policies.
-- C: a new background job reusing budget, lease, cancellation and telemetry.
-- Done when: each proof is a commit whose diff stays inside the allowed files (checked by review; the throwaway proofs may then be reverted).
-
-### V2-11 Legacy removal
-
-- Delete facades and allow-lists, old `services/`/`domain/`/`providers/` packages once empty; rewrite `docs/architecture/` for the new layout; delete this proposal.
-
-## 5. Risks and rollback
-
-- Every package is a set of commits on `main` that can be reverted alone; no package changes SQL schema except V2-07's optional job table (ships with a down migration).
-- Browser storage: no IndexedDB schema change is planned; if one becomes necessary it ships with a versioned upgrade and a restore test from an old encrypted backup.
-- Production deploys are never automatic; runtime split stays opt-in until the owner enables it.
-
-## Coordination protocol
-
-Any agent (Claude, Codex, Cursor, Antigravity) MAY resume this work from this file alone.
-
-- One coordinator works through packages in table order; it splits a package into subtasks with disjoint file scopes and reviews every diff before committing.
-- Subtasks MUST NOT commit, stash, reset or restore; the coordinator commits per package on `main`.
-- A package flips to `done` in the table only after the standard gate passes; the Handover below is rewritten at every milestone (subtask landed, package committed, blocker hit).
-- If a session stops mid-package: run `git status`, compare against the package's *Subtasks* list in the Handover, finish or discard only this package's uncommitted files.
+- One coordinator works the table in dependency order, splits a package into subtasks with **disjoint file scopes**, reviews every diff and commits per package on `main` (owner preference: no feature branches).
+- Subtasks MUST NOT commit, push, stash, reset or restore. Large or overlapping subtasks run in their own git worktree and hand back a patch.
+- Single-owner files per package (only the coordinator edits): `app/bootstrap.py`, `providers/storage/schema.sql` / migrations, `contracts/openapi.json`, `frontend/src/api/schema.d.ts`, architecture tests, this proposal.
+- Never discard another agent's uncommitted work; a cancelled subtask's files are reviewed, not wiped.
+- **Pushing `main` deploys to production (P17).** Agents MUST NOT push. The owner pushes after `npm run preflight`.
+- Re-run architecture and golden tests before every commit.
+- If a session stops mid-package: `git status`, compare with the Handover's subtask list, finish or discard only this package's uncommitted files.
 
 ## Handover
 
-- Branch: `main`. Base commit: `5015bfa`. V2-00 landed in the commit that marks it `done` above.
-- Current package: **design revision in progress** (external design review, 2026-12-13). V2-01 implementation is ON HOLD until the revised spec lands. Audit subtasks running: data/transactions, runtime/privacy/CI, frontend state. If you resume and they are not reflected here, re-run those audits read-only, then revise this proposal (split into `data.md`, `runtime.md`, `frontend.md` in this folder).
+- Branch: `main`. Base commit: `5015bfa`. Latest V2 commit: see `git log -- docs/proposals/architecture-v2`.
+- Current state: **revision 2 written** (design review incorporated; data, runtime, frontend specs added). V2-00 done. Nothing in progress.
 - V2-00 results:
-  - Audit folded into §2 (P5–P10) and the V2-02/04/05 scopes.
-  - Golden tests: `backend/tests/golden/` (16 tests; 13 ranking cases, comparison, payment, smart search + rerank + upstream counts). Regenerate only on an intended behavior change: `GASWISE_UPDATE_GOLDEN=1 uv run pytest tests/golden`. Smart goldens mask timestamps (service uses `datetime.now`); domain goldens use a fixed clock. No fixture reaches decision `robust`.
-  - Baseline: `cd backend && uv run python ../scripts/diagnostics/architecture_baseline.py --runs 50` (fakes, in-memory store; call counts deterministic, latency machine-dependent).
-- Baseline at `847d8b8` (fixture workload: 3 stations, 1 ranked):
+  - Goldens: `backend/tests/golden/` (16 tests). Regenerate only for an intended change: `GASWISE_UPDATE_GOLDEN=1 uv run pytest tests/golden`. Smart goldens mask timestamps; domain goldens use a fixed clock. No fixture reaches decision `robust`.
+  - Baseline: `cd backend && uv run python ../scripts/diagnostics/architecture_baseline.py --runs 50`.
 
-| Metric | Value |
+| Metric (deterministic tier, `847d8b8`, 3 stations / 1 ranked) | Value |
 | --- | --- |
 | Cold search | 4 provider calls, 20 store calls |
-| Warm search | 0 provider calls, 8 store calls (read 3, nearby_inventory 2, mappings 1, observe 1, payment_history 1); P50 5.1 ms, P95 5.6 ms |
-| Rerank | 0 provider, 0 store calls; P50 0.81 ms, P95 0.94 ms |
-| Frontend JS | 34 chunks, 305,620 B gzip total; vendor-react 64,857; MyPage 26,024; Decide 24,958 |
+| Warm search | 0 provider, 8 store calls; P50 5.1 ms, P95 5.6 ms |
+| Rerank | 0 provider, 0 store; P50 0.81 ms, P95 0.94 ms |
+| Frontend JS | 34 chunks, 305,620 B gzip; vendor-react 64,857; MyPage 26,024; Decide 24,958 |
 
-- Tests run: `uv run pytest -q` 913 passed / 5 skipped; `tests/golden` stable over 5 runs; `ruff check gaswise tests` clean; `npm run preflight` passed; `npm run docs:check` 0 errors.
-- Known issues: `uv run ruff check ../scripts` reports 35 pre-existing errors in `scripts/research`, `scripts/smoke`, `scripts/tooling`; CI/preflight lint only `gaswise tests`, so AGENTS.md's command drifts from CI. Not in V2 scope; fix separately.
-- Next action: V2-01 — create `modules/`, `workflows/`, `infrastructure/`, `shared/` packages and add §3.3 rules to `backend/tests/app/test_architecture.py` with a legacy allow-list; no behavior moves. Suggested subtasks: (a) architecture-test rules, (b) frontend layer rule draft in `frontend/architecture.mjs` behind an allow-list.
+- Revision 2 audits (read-only, folded into the specs): data/transactions, runtime/privacy/CI, frontend state.
+- Known issues: `ruff check ../scripts` has 35 pre-existing errors; CI lints only `gaswise tests`; AGENTS.md command drifts from CI. Out of V2 scope.
+- Open decisions needing the owner: D1 (history retention), D5 (multi-instance API). Others have defaults.
+- Next action: owner approves revision 2 (or edits §3.3 matrix / §4 defaults). Then start **V2-00b** and **V2-01** in parallel (disjoint scopes: 00b = `api/` middleware + `infrastructure/observability` + `scripts/diagnostics`; 01 = new empty packages + `tests/app/test_architecture.py`). V2-08 may start in parallel.
