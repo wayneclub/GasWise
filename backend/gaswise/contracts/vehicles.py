@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import AwareDatetime, Field, field_validator
 
 from gaswise.contracts.common import Model
+from gaswise.domain.validation.urls import validate_hertz_listing_url
 
 
 class VehicleProfile(Model):
@@ -63,7 +64,6 @@ class FuelAssessmentRequest(Model):
     @field_validator("hertz_listing_url")
     @classmethod
     def valid_hertz_url(cls, value):
-        from gaswise.domain.validation.urls import validate_hertz_listing_url
 
         if value is not None:
             try:

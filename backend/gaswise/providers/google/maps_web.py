@@ -25,7 +25,7 @@ from gaswise.domain.pricing.identity import membership_for_name
 from gaswise.domain.pricing.shared_cache import collection_attempt
 from gaswise.providers.google.session_renewal import renew_session
 from gaswise.providers.http.batch_transport import source_request
-from gaswise.providers.http.egress_pool import quarantine_lane, _selection
+from gaswise.providers.http.egress_pool import _selection, quarantine_lane
 
 # Verified website numeric values and labels; do not infer pump octane from them.
 WEB_FUEL_TYPES = {1: "diesel", 3: "regular", 4: "midgrade", 5: "premium"}
@@ -192,7 +192,7 @@ class MapsWebProvider:
                     quarantine_lane(pool.quarantine, lane)
                 _selection.set(None)
                 now = time.monotonic()
-                quarantined = {l for l, until in pool.quarantine.items() if until > now}
+                quarantined = {index for index, until in pool.quarantine.items() if until > now}
                 if attempt + 1 < max_attempts and any(i not in quarantined for i in range(len(pool.clients))):
                     continue
 

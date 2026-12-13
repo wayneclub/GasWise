@@ -5,6 +5,7 @@ import re
 
 from gaswise.providers.parts.discovery import search_terms, words
 from gaswise.providers.parts.product import brand_key, compact
+from gaswise.providers.vehicles.plate import AutoZonePlateProvider
 
 ROOT = "https://external-api.autozone.com"
 HEADERS = {
@@ -176,7 +177,6 @@ class AutoZoneParts:
         )
 
     async def native_fit(self, product, vehicle, row, attrs, identity):
-        from gaswise.providers.vehicles.plate import AutoZonePlateProvider
 
         headers = AutoZonePlateProvider.headers
         if attrs is None and identity is not None:

@@ -5,7 +5,6 @@ from statistics import median
 
 from gaswise.contracts.common import Station
 
-
 UNIFORM_PAYMENT_BRANDS = {
     "costco", "sam's club", "sams club", "bj's", "bjs", "quiktrip", "wawa", "buc-ee's", "bucees", "sheetz"
 }

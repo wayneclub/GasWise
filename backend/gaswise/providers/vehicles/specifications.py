@@ -12,6 +12,7 @@ from urllib.parse import urljoin, urlsplit
 from gaswise.contracts.vehicles import FuelSpecificationEvidence
 from gaswise.domain.ports import ProviderError
 from gaswise.domain.vehicles.listings import validate_listing_url
+from gaswise.domain.vehicles.matching import drive_class
 from gaswise.providers.http.httpx_public import HTTPXPublicReader
 
 
@@ -90,7 +91,6 @@ def fact(text, pattern):
 
 
 def technical_match(vehicle, engine, cylinders, drive, transmission):
-    from gaswise.domain.vehicles.matching import drive_class
 
     def speeds(value):
         match = re.search(r"(\d+)[ -]*speed|(\d+)-spd|\(S(\d+)\)", value, re.I)

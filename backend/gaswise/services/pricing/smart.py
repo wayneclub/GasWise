@@ -3,30 +3,23 @@
 import asyncio
 import copy
 import hashlib
-import hmac
 import json
-import math
-import secrets
 from datetime import UTC, datetime, timedelta
-from time import monotonic, perf_counter
+from time import perf_counter
 
 from gaswise.contracts.common import Route
 from gaswise.contracts.search import Search
 from gaswise.contracts.smart import (
-    ProgressiveSearchState,
     SmartResult,
     SmartSearch,
     SmartSnapshot,
     SnapshotRoute,
 )
 from gaswise.domain.ports import (
-    InvalidSnapshotSignatureError,
     PriceSnapshot,
-    ProgressiveSearchCapacityExceeded,
     ProviderError,
     ProviderUnavailableError,
     SmartRoutingNotConfiguredError,
-    SnapshotExpiredError,
     SnapshotNoRoutesError,
     VehicleCatalogNotConfiguredError,
 )
@@ -35,6 +28,7 @@ from gaswise.domain.pricing.comparison import (
     distance_meters,
     select_prices,
 )
+from gaswise.domain.pricing.offline import build_offline_pack
 from gaswise.domain.pricing.payment import snapshot_history
 from gaswise.domain.pricing.route_estimates import estimate_route
 from gaswise.domain.pricing.shared_cache import background_acquisition
@@ -47,8 +41,9 @@ from gaswise.services.pricing.progressive import ProgressiveSearchManager
 from gaswise.services.pricing.regional import address_region, benchmarks, match_benchmark
 from gaswise.services.pricing.search import SearchService
 from gaswise.services.pricing.shared_cache import cache_observations
+from gaswise.services.pricing.signer import SnapshotSigner
 from gaswise.services.pricing.source_merge import Collection, merge_sources
-from gaswise.services.pricing.signer import SnapshotSigner, canonical, snapshot_bytes
+from gaswise.services.pricing.station_comparison import add_station, retain_comparisons, search_stations
 
 
 def point_key(point):
@@ -455,7 +450,6 @@ class SmartService:
         # The signed vehicle configuration and precise trip stay fixed during price refresh.
         fresh = await self.collect(SmartSearch.model_validate(values), previous.vehicle)
         snapshot = fresh.snapshot
-        from gaswise.services.pricing.station_comparison import retain_comparisons
         retain_comparisons(previous, snapshot)
         checked = previous.routes_checked_at or previous.collected_at
         snapshot.routes_checked_at = checked
@@ -478,7 +472,6 @@ class SmartService:
         return fresh
 
     async def offline_pack(self, request):
-        from gaswise.domain.pricing.offline import build_offline_pack
         self.verify(request.snapshot, request.signature)
         snapshot = request.snapshot
         ranking = await self.rank(snapshot, snapshot.query, result_limit=250) if snapshot.baseline else None
@@ -486,11 +479,9 @@ class SmartService:
         return build_offline_pack(snapshot, ranking, view.coverage.station_statuses)
 
     async def search_stations(self, request):
-        from gaswise.services.pricing.station_comparison import search_stations
         return await search_stations(self, request)
 
     async def add_station(self, request):
-        from gaswise.services.pricing.station_comparison import add_station
         return await self.coalesce("add-station:" + request.model_dump_json(), lambda: add_station(self, request))
 
     async def add_routes(self, request):

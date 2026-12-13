@@ -3,7 +3,6 @@
 import enum
 import time
 from typing import Callable, Dict, Optional
-from gaswise.domain.ports import ProviderUnavailableError
 
 
 class CircuitState(str, enum.Enum):

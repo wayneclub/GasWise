@@ -7,6 +7,13 @@ from gaswise.contracts.search import RankOptions as RankOptions
 from gaswise.contracts.search import RegionalBenchmark, Search, SearchResult
 from gaswise.contracts.sources import GasBuddyQuote, MapsWebStation
 from gaswise.contracts.vehicles import VehicleProfile
+from gaswise.domain.pricing.comparison import (
+    closed_reason,
+    distance_meters,
+    ineligible,
+    matches_brand,
+    select_prices,
+)
 
 
 class SmartSearch(Search):
@@ -83,13 +90,6 @@ class SmartResult(Model):
     def coverage(self) -> SearchCoverage:
         from collections import Counter
 
-        from gaswise.domain.pricing.comparison import (
-            closed_reason,
-            distance_meters,
-            ineligible,
-            matches_brand,
-            select_prices,
-        )
         query = self.snapshot.query
         now = self.ranking.generated_at if self.ranking else self.snapshot.collected_at
         groups = {}

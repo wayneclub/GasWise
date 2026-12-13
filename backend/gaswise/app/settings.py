@@ -4,6 +4,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from gaswise.domain.pricing.collection_bases import BASES
+
 
 class PriceSourceSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -125,7 +127,6 @@ class Settings(BaseSettings):
                 and self.collection_telegram_bot_token.get_secret_value() and self.collection_telegram_chat_id.get_secret_value()):
             raise ValueError("Collection Telegram requires fixed collection, shared DB and private bot target configuration")
         if self.base_collection_preset == "socal":
-            from gaswise.domain.pricing.collection_bases import BASES
             self.base_collection_bases = list(BASES)
         if self.base_collection_max_radius_meters < self.base_collection_radius_meters:
             raise ValueError("Base collection maximum radius must not be smaller than its base radius")
@@ -134,7 +135,6 @@ class Settings(BaseSettings):
     @field_validator("base_collection_bases")
     @classmethod
     def valid_collection_bases(cls, value):
-        from gaswise.domain.pricing.collection_bases import BASES
         if len(set(value)) != len(value) or any(base not in BASES for base in value):
             raise ValueError("Fixed collection bases must be unique configured public base IDs")
         return value

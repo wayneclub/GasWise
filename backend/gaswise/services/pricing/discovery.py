@@ -31,7 +31,6 @@ def shared_viewport(point, radius):
     latitude, longitude = h3.cell_to_latlng(cell)
     centre = Point(lat=latitude, lng=longitude)
     # Fixed for the whole cell, including points near its boundary; never use caller offset in the key.
-    from gaswise.domain.pricing.comparison import distance_meters
     margin = max(distance_meters(centre, Point(lat=lat,lng=lng)) for lat,lng in h3.cell_to_boundary(cell))
     shared_radius = math.ceil(radius / 500) * 500 + math.ceil(margin / 100) * 100
     return centre, min(50000, shared_radius)
