@@ -37,4 +37,4 @@
 | Vehicles & Fuel Assessment | [specs/README.md](specs/README.md#vehicles--fuel-assessment) | [backend/gaswise/domain/vehicles/](../backend/gaswise/domain/vehicles), [backend/gaswise/services/vehicles/](../backend/gaswise/services/vehicles) | None |
 | Parts & Fitment | [specs/README.md](specs/README.md#parts--fitment) | [backend/gaswise/providers/parts/](../backend/gaswise/providers/parts) | None |
 | Frontend & Gateway | [design/README.md](design/README.md) | [frontend/src/](../frontend/src), [frontend/server.mjs](../frontend/server.mjs) | None |
-| Platform & Operations | [architecture/README.md](architecture/README.md) | [backend/gaswise/app/](../backend/gaswise/app), [infra/](../infra), [scripts/](../scripts) | None |
+| Platform & Operations | [architecture/README.md](architecture/README.md) | [backend/gaswise/app/](../backend/gaswise/app), [infra/](../infra), [scripts/](../scripts) | [Architecture V2](proposals/architecture-v2/README.md) |

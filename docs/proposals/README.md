@@ -6,4 +6,4 @@
 
 | Topic | Owner / Scope | Status | Doc |
 | --- | --- | --- | --- |
-| — | No active proposals registered | — | — |
+| Architecture V2 | Backend, frontend, data, runtime | active work (V2-00 next) | [architecture-v2/README.md](architecture-v2/README.md) |
