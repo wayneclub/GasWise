@@ -90,6 +90,137 @@ def records(node):
         yield from records(child)
 
 
+
+class PlaceRow:
+    """Named view over one observed Maps place array.
+
+    Field numbers are observed website positions, not a Places API field list or
+    an official wire contract. Keep every position here so a format change is one edit.
+    Accessors raise IndexError/TypeError on a malformed row, like direct indexing.
+    """
+
+    ADDRESS, COORDINATES, NAME, CATEGORIES, RATING = 2, 9, 11, 13, 4
+    PLACE_ID, FUEL_TABLE, SUMMARY, COUNTRY = 78, 86, 88, 243
+    FUEL_CATEGORIES = {"Gas station", "Truck stop", "Diesel fuel supplier"}
+
+    def __init__(self, raw):
+        self.raw = raw
+
+    @property
+    def place_id(self):
+        return self.raw[self.PLACE_ID]
+
+    @property
+    def coordinates(self):
+        return self.raw[self.COORDINATES]
+
+    @property
+    def point(self):
+        return Point(lat=self.coordinates[2], lng=self.coordinates[3])
+
+    @property
+    def name(self):
+        return self.raw[self.NAME]
+
+    @property
+    def address(self):
+        lines = self.raw[self.ADDRESS]
+        return ", ".join(lines) if isinstance(lines, list) else None
+
+    def is_us_fuel_station(self):
+        categories = self.raw[self.CATEGORIES]
+        return (
+            self.raw[self.COUNTRY] == "US"
+            and isinstance(self.coordinates, list)
+            and isinstance(categories, list)
+            and bool(self.FUEL_CATEGORIES.intersection(categories))
+        )
+
+    def prices(self):
+        """(fuel, price, updated_at) from the place fuel table, else the timeless search summary."""
+        prices = fuel_table_prices(self.raw[self.FUEL_TABLE])
+        summary = self.raw[self.SUMMARY]
+        # Search card summaries have no price-update timestamp.
+        if not prices and isinstance(summary, list) and summary:
+            match = re.fullmatch(r"\$(\d+(?:\.\d+)?)/(Regular|Midgrade|Premium|Diesel)", str(summary[0]))
+            if match:
+                prices.append((match[2].lower(), Decimal(match[1]), None))
+        return prices
+
+    def rating_fields(self):
+        block = self.raw[self.RATING] if isinstance(self.raw[self.RATING], list) else []
+        rating = block[7] if len(block) > 7 else None
+        reviews = block[8] if len(block) > 8 else None
+        rating = rating if type(rating) in (int, float) and math.isfinite(rating) and 0 <= rating <= 5 else None
+        reviews = reviews if type(reviews) is int and reviews >= 0 else None
+        return {"rating": rating, "review_count": reviews, "rating_source": "Google Maps" if rating is not None else None}
+
+
+def fuel_table_prices(block):
+    """Observed field 86 rows: [label, fuel code, epoch, unit, _, currency, price, fuel name]."""
+    prices = []
+    if not (isinstance(block, list) and block and isinstance(block[0], list)):
+        return prices
+    for fuel in block[0]:
+        if not isinstance(fuel, list) or len(fuel) < 8:
+            continue
+        if fuel[3] != "gallon" or fuel[5] != "USD":
+            continue
+        kind = str(fuel[7]).lower()
+        if WEB_FUEL_TYPES.get(fuel[1]) != kind:
+            continue
+        try:
+            price = Decimal(str(fuel[6]))
+            if not price.is_finite() or price <= 0:
+                continue
+            stamp = datetime.fromtimestamp(fuel[2], UTC) if type(fuel[2]) in (int, float) else None
+        except (ValueError, OverflowError, TypeError, ArithmeticError, OSError):
+            continue
+        prices.append((kind, price, stamp))
+    return prices
+
+
+def place_quote(place, point, kind, price, stamp, now, opening, rating_fields):
+    return Station(
+        id=f"google_maps_web:{place.place_id}",
+        canonical_id=f"google_places:{place.place_id}",
+        name=place.name,
+        location=point,
+        address=place.address,
+        price_per_gallon=price,
+        fuel_type=kind,
+        price_updated_at=stamp,
+        fetched_at=now,
+        source="google_maps_web",
+        # Each fuel row lacks payment terms; never inherit a sibling grade's terms.
+        payment_type="unknown",
+        attribution=["Google Maps"],
+        **rating_fields,
+        membership_required=membership_for_name(place.name),
+        open_now=opening["open_now"],
+        business_status=opening["business_status"],
+        details={
+            "location_source": "google_maps_web",
+            "opening_status_checked_at": now.isoformat(),
+            **({"opening_status": opening["opening_status"]} if opening["opening_status"] else {}),
+        },
+    )
+
+
+def looks_like_search_response(data):
+    return isinstance(data, list) and bool(data) and isinstance(data[0], list) and len(data[0]) > 1 and isinstance(
+        data[0][1], list
+    )
+
+
+MAPS_WEB_WARNINGS = (
+    "Undocumented website protocol; results are a bounded sample, not every station in the area.",
+    "Search summaries usually provide Regular only; missing fuel types are not substituted.",
+    "Payment conditions and octane are unknown. A missing update time remains unknown.",
+    "Opening status is the website's label at retrieval time, not a pump-level availability check.",
+)
+
+
 class MapsWebProvider:
     def __init__(self, client: httpx.AsyncClient, session_file: Path | None = None):
         self.client = client
@@ -332,78 +463,37 @@ class MapsWebProvider:
         inventory, quotes, all_quotes, seen = [], [], [], set()
         found = False
         candidates, reach = set(), None
-        for row in records(data):
+        for raw in records(data):
             found = True
+            place = PlaceRow(raw)
             try:
-                if isinstance(row[78], str) and isinstance(row[9], list):
-                    candidates.add(row[78])
-                    meters = distance(query.origin, Point(lat=row[9][2], lng=row[9][3]))
+                if isinstance(place.place_id, str) and isinstance(place.coordinates, list):
+                    candidates.add(place.place_id)
+                    meters = distance(query.origin, place.point)
                     reach = meters if reach is None else max(reach, meters)
             except (ValueError, TypeError, IndexError):
                 pass
             try:
-                if (
-                    row[243] != "US"
-                    or not isinstance(row[9], list)
-                    or not isinstance(row[13], list)
-                    or not {"Gas station", "Truck stop", "Diesel fuel supplier"}.intersection(row[13])
-                ):
+                if not place.is_us_fuel_station():
                     continue
-                place_id = row[78]
+                place_id = place.place_id
                 if not isinstance(place_id, str) or place_id in seen:
                     continue
-                point = Point(lat=row[9][2], lng=row[9][3])
+                point = place.point
                 meters = distance(query.origin, point)
                 if query.restrict_radius and meters > query.radius_meters:
                     continue
                 seen.add(place_id)
-                address = ", ".join(row[2]) if isinstance(row[2], list) else None
-                prices = []
-                # Observed place response field 86; field 88 is the search summary.
-                # This is not a Places API field number or an official wire contract.
-                block = row[86]
-                if isinstance(block, list) and block and isinstance(block[0], list):
-                    for fuel in block[0]:
-                        if not isinstance(fuel, list) or len(fuel) < 8:
-                            continue
-                        if fuel[3] != "gallon" or fuel[5] != "USD":
-                            continue
-                        kind = str(fuel[7]).lower()
-                        if WEB_FUEL_TYPES.get(fuel[1]) != kind:
-                            continue
-                        try:
-                            price = Decimal(str(fuel[6]))
-                            if not price.is_finite() or price <= 0:
-                                continue
-                            stamp = (
-                                datetime.fromtimestamp(fuel[2], UTC)
-                                if type(fuel[2]) in (int, float)
-                                else None
-                            )
-                        except (ValueError, OverflowError, TypeError, ArithmeticError, OSError):
-                            continue
-                        prices.append((kind, price, stamp))
-                # Search card summaries have no price-update timestamp.
-                if not prices and isinstance(row[88], list) and row[88]:
-                    match = re.fullmatch(
-                        r"\$(\d+(?:\.\d+)?)/(Regular|Midgrade|Premium|Diesel)", str(row[88][0])
-                    )
-                    if match:
-                        prices.append((match[2].lower(), Decimal(match[1]), None))
-                opening = opening_from_row(row)
-                rating_block = row[4] if isinstance(row[4], list) else []
-                rating = rating_block[7] if len(rating_block) > 7 else None
-                reviews = rating_block[8] if len(rating_block) > 8 else None
-                rating = rating if type(rating) in (int, float) and math.isfinite(rating) and 0 <= rating <= 5 else None
-                reviews = reviews if type(reviews) is int and reviews >= 0 else None
-                rating_fields = {"rating": rating, "review_count": reviews, "rating_source": "Google Maps" if rating is not None else None}
+                prices = place.prices()
+                opening = opening_from_row(raw)
+                rating_fields = place.rating_fields()
                 inventory.append(
                     MapsWebStation(
                         last_seen_at=now,
                         place_id=place_id,
-                        name=row[11],
+                        name=place.name,
                         location=point,
-                        address=address,
+                        address=place.address,
                         distance_meters=round(meters, 1),
                         **rating_fields,
                         available_fuel_types=[p[0] for p in prices],
@@ -413,60 +503,21 @@ class MapsWebProvider:
                 for kind, price, stamp in prices:
                     if price <= 0:
                         continue
-                    station = Station(
-                        id=f"google_maps_web:{place_id}",
-                        canonical_id=f"google_places:{place_id}",
-                        name=row[11],
-                        location=point,
-                        address=address,
-                        price_per_gallon=price,
-                        fuel_type=kind,
-                        price_updated_at=stamp,
-                        fetched_at=now,
-                        source="google_maps_web",
-                        # Each fuel row lacks payment terms; never inherit a sibling grade's terms.
-                        payment_type="unknown",
-                        attribution=["Google Maps"],
-                        **rating_fields,
-                        membership_required=membership_for_name(row[11]),
-                        open_now=opening["open_now"],
-                        business_status=opening["business_status"],
-                        details={
-                            "location_source": "google_maps_web",
-                            "opening_status_checked_at": now.isoformat(),
-                            **(
-                                {"opening_status": opening["opening_status"]}
-                                if opening["opening_status"]
-                                else {}
-                            ),
-                        },
-                    )
+                    station = place_quote(place, point, kind, price, stamp, now, opening, rating_fields)
                     all_quotes.append(station)
                     if kind == query.fuel_type:
                         quotes.append(station)
             except (ValueError, TypeError, IndexError, OverflowError):
                 continue
-        if not found:
+        if not found and not looks_like_search_response(data):
             # Empty recognized search is distinct from a changed wire format.
-            if not (
-                isinstance(data, list)
-                and data
-                and isinstance(data[0], list)
-                and len(data[0]) > 1
-                and isinstance(data[0][1], list)
-            ):
-                raise ProviderError("google_maps_web_schema_changed")
+            raise ProviderError("google_maps_web_schema_changed")
         inventory.sort(key=lambda item: item.distance_meters)
         inventory = inventory[: query.max_results]
         ids = {item.place_id for item in inventory}
         quotes = [q for q in quotes if q.id.split(":", 1)[1] in ids]
         all_quotes = [q for q in all_quotes if q.id.split(":", 1)[1] in ids]
-        warnings = [
-            "Undocumented website protocol; results are a bounded sample, not every station in the area.",
-            "Search summaries usually provide Regular only; missing fuel types are not substituted.",
-            "Payment conditions and octane are unknown. A missing update time remains unknown.",
-            "Opening status is the website's label at retrieval time, not a pump-level availability check.",
-        ]
+        warnings = list(MAPS_WEB_WARNINGS)
         if not quotes:
             warnings.append(f"No {query.fuel_type} price was supplied for the returned candidates.")
         return MapsWebPrices(
