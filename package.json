@@ -1,0 +1,7 @@
+{
+  "name": "gaswise",
+  "private": true,
+  "scripts": {
+    "docs:check": "node scripts/docs-check.mjs"
+  }
+}

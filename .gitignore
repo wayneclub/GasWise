@@ -91,7 +91,8 @@ Thumbs.db
 artifacts/
 graphify-out/
 *.zip
-.claude/
+.claude/*
+!.claude/skills/
 .taste-skill/
 .docker-secrets/
 compose.private.yaml

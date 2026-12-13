@@ -26,7 +26,7 @@ The shared public pricing cache uses the existing `postgres` container through
 `postgres:5432` on `docker_default`. Set the dedicated `GASWISE_DATABASE_URL` in
 private `.env`; no new database container or public port is created. The backend's
 existing `vpn_egress` network also reaches this DB endpoint, but only the GasBuddy
-HTTP client uses the US proxy. See [shared pricing cache](../docs/shared-pricing-cache.md).
+HTTP client uses the US proxy. See [shared pricing cache](../docs/architecture/caching/shared-pricing-cache.md).
 
 ## Deploy an image already published by GitHub Actions
 

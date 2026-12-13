@@ -1,6 +1,6 @@
 # GasWise frontend
 
-Mobile-first decision screen for the GasWise API: open it, and it answers which station is worth driving to for your car, fill amount and priority. Design and scope follow [the frontend plan](../docs/frontend-plan.md).
+Mobile-first decision screen for the GasWise API: open it, and it answers which station is worth driving to for your car, fill amount and priority. Design and scope follow [the frontend plan](../docs/design/frontend-plan.md).
 
 ## Run
 
@@ -112,7 +112,7 @@ Location permission must be granted by the user in a supported browser. Loopback
 - The Parts tab searches AutoZone products by keyword and exact VIN/plate through `/v1/parts/search`, then checks each candidate against the vehicle. A second mode checks Amazon US product URLs through `/v1/parts/fitment`. Results distinguish verified fits, rejected products and cases needing confirmation; unavailable sources never become verified fits.
 - Tabs keep the fuel session mounted, avoiding a new price acquisition when returning from Parts. VIN, plate and destination stay only in memory; saved preferences contain the EPA vehicle ID and general settings.
 
-See [validation record](../docs/frontend-validation.md) for observed live results and remaining limits.
+See [validation record](../docs/design/frontend-validation.md) for observed live results and remaining limits.
 
 Fuel search samples five overlapping Maps website viewports inside an 8 km radius and compares every eligible station up to 100 routes. Closed and unknown-hours stations are excluded. Maps/GasBuddy responses remain bounded and cannot guarantee every station in the area.
 
@@ -138,7 +138,7 @@ Nearby background price refresh retains manually added station quotes with their
 
 ### Weak-network behavior
 
-The production gateway negotiates gzip responses and compressed snapshot uploads; normal JSON remains supported. Searches long-poll revision changes instead of repeatedly downloading unchanged results. Unvisited tabs load on first use. A service worker caches only the public app shell, while the existing per-tab snapshot can restore the previous fuel comparison offline with an explicit stale-data notice. Optional background work and GPS updates are paced on constrained connections. See [the performance audit](../docs/weak-network-performance.md) for measurements, reproduction commands, compatibility and remaining limits.
+The production gateway negotiates gzip responses and compressed snapshot uploads; normal JSON remains supported. Searches long-poll revision changes instead of repeatedly downloading unchanged results. Unvisited tabs load on first use. A service worker caches only the public app shell, while the existing per-tab snapshot can restore the previous fuel comparison offline with an explicit stale-data notice. Optional background work and GPS updates are paced on constrained connections. See [the performance audit](../docs/design/weak-network-performance.md) for measurements, reproduction commands, compatibility and remaining limits.
 
 ### Offline station search and backend ownership
 

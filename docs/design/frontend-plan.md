@@ -6,6 +6,10 @@
 
 依據產品計劃書，核對 `backend/` 現況（2026-10-11）後的前端設計與開發順序。
 
+## Shipped Navigation & Scope
+
+The current frontend (`frontend/src/ServiceTabs.tsx`) ships three lazy-loaded tabs — **Fuel** (`Decide`), **Parts** (`Parts`), and **My** (`MyPage`: garage, refuel log, smart fuel advisor, favorite stations, multi-station price chart) — plus a full **Settings** view (`all` / `alerts` for Smart Alerts) and six locales (`en`, `es`, `ja`, `ko`, `zh-CN`, `zh-TW`). The table below preserves the original MVP gap analysis.
+
 ## 1. 計劃書 vs 後端現況
 
 | 計劃書項目 | 後端現況 | 前端要做的事 |
@@ -26,7 +30,7 @@
 | PostgreSQL + PostGIS | 刻意不用（無狀態，Google 內容不落地） | MVP 同意。偏好存 localStorage；**snapshot 不可存** |
 | Data Feasibility（Go/No-Go） | ⚠️ 只有 DTLA 一次 smoke：38 筆有座標報價中，**33 筆付款條件未知，只有 3 筆通過預設篩選** | 見 §6。這仍然是最大風險 |
 
-不在計劃書範圍內的後端模組：`parts/`（O'Reilly / AutoZone / MANN 零件相容性）、車輛規格爬取。前端不接這些，建議之後評估是否從 GasWise 拆出去。
+已整合的延伸後端模組：`parts/`（O'Reilly / AutoZone / MANN 零件相容性，對應 Frontend **Parts** 分頁）與車輛規格評估。
 
 ## 2. 開始做前端前，必須先處理的後端缺口
 
