@@ -52,9 +52,7 @@ async def discover_maps(service, search, query):
     limit = search_limit_meters(search)
     coverage = Coverage(search.origin, limit)
     outcomes = []
-    known = []
-    if service.shared_cache is not None and hasattr(service.shared_cache, 'nearby_inventory'):
-        known = await service.shared_cache.nearby_inventory(search.origin, limit)
+    known = await known_inventory(service, search.origin, limit)
     catalog = {row['canonical_id'].removeprefix('google_places:'): row for row in known
                if row['source'] == 'google_maps_web' and (row.get('canonical_id') or '').startswith('google_places:')}
     if hasattr(coverage, 'remember'):
@@ -131,14 +129,25 @@ async def discover_maps(service, search, query):
     if successes:
         target = successes[-1][0]
         target.discovery_metrics = metrics
-        # Retain known stations without inventing a live observation or price.
-        for identifier in sorted(catalog.keys() - seen):
-            row = catalog[identifier]
-            target.inventory.append(MapsWebStation(
-                place_id=identifier, name=row['name'], address=row['address'], location=row['location'],
-                distance_meters=distance_meters(search.origin, Point.model_validate(row['location'])),
-                available_fuel_types=[], discovery_state='known', last_seen_at=row['last_seen_at']))
+        retain_known(target, catalog, seen, search.origin)
     return outcomes, coverage.fraction()
+
+
+async def known_inventory(service, origin, limit):
+    """Stations the shared catalog has seen nearby; empty without a catalog-capable cache."""
+    if service.shared_cache is not None and hasattr(service.shared_cache, 'nearby_inventory'):
+        return await service.shared_cache.nearby_inventory(origin, limit)
+    return []
+
+
+def retain_known(target, catalog, seen, origin):
+    """Retain known stations without inventing a live observation or price."""
+    for identifier in sorted(catalog.keys() - seen):
+        row = catalog[identifier]
+        target.inventory.append(MapsWebStation(
+            place_id=identifier, name=row['name'], address=row['address'], location=row['location'],
+            distance_meters=distance_meters(origin, Point.model_validate(row['location'])),
+            available_fuel_types=[], discovery_state='known', last_seen_at=row['last_seen_at']))
 
 
 async def acquire(service, search, query, timings=None, sources=None):
@@ -173,73 +182,72 @@ async def acquire(service, search, query, timings=None, sources=None):
         # using the same versioned namespace as fixed-base collection.
         waze = GooglePriceSearch(origin=centre, fuel_type="regular", radius_meters=min(50000, radius), max_results=20)
 
-        async def waze_prices():
-            known = []
-            if service.shared_cache is not None and hasattr(service.shared_cache, 'nearby_inventory'):
-                known = await service.shared_cache.nearby_inventory(search.origin, search_limit_meters(search))
-            known = [row for row in known if row['source'] == 'waze']
-            merged, seen, returned, loads, hits = {}, set(), 0, 0, 0
-
-            async def fetch(tile):
-                nonlocal returned, loads, hits
-                rows, hit = await service.gate.cached(
-                    "waze:all-fuels-v1:" + tile.model_dump_json(),
-                    lambda: service.waze.stations(tile, all_fuels=True), refresh=query.force_refresh)
-                loads += int(not hit)
-                hits += int(hit)
-                ids = set()
-                for row in rows:
-                    if distance_meters(search.origin, row.location) > search_limit_meters(search):
-                        continue
-                    ids.add(row.id)
-                    key = (row.id, row.fuel_type, row.payment_type)
-                    old = merged.get(key)
-                    if old is None or (row.price_updated_at or row.fetched_at) >= (old.price_updated_at or old.fetched_at):
-                        merged[key] = row
-                returned += len(ids)
-                additional = len(ids - seen)
-                seen.update(ids)
-                return additional
-
-            await fetch(waze)
-            # Only known missing stations justify more Waze reads. Query whole
-            # coarse cells, never one request per known station.
-            cells = {}
-            for row in known:
-                if row['station_id'] not in seen:
-                    point = Point.model_validate(row['location'])
-                    cell = h3.latlng_to_cell(point.lat, point.lng, 7)
-                    cells[cell] = cells.get(cell, 0) + 1
-            attempts = 1
-            for cell in sorted(cells, key=lambda cell: (-cells[cell], cell)):
-                if attempts >= min(4, query.discovery_tiles):
-                    break
-                latitude, longitude = h3.cell_to_latlng(cell)
-                point, local_radius = shared_viewport(Point(lat=latitude, lng=longitude), min(1600, radius))
-                tile = waze.model_copy(update={'origin': point, 'radius_meters': local_radius})
-                attempts += 1
-                try:
-                    if await fetch(tile) == 0:
-                        break  # No marginal station yield; do not repeat overlapping reads.
-                except ProviderError:
-                    waze_metrics['waze_partial_failures'] = 1
-                    break
-            identifiers = {row['station_id'] for row in known}
-            waze_metrics.update(waze_searches=loads, waze_cache_hits=hits,
-                                waze_observed_stations=len(seen), waze_known_stations=len(identifiers),
-                                waze_known_recovered=len(identifiers & seen),
-                                waze_known_missing=len(identifiers - seen), waze_duplicate_returns=returned-len(seen))
-            return [row for row in merged.values() if row.fuel_type == search.fuel_type], loads == 0
-        requests["waze"] = timed(
-            "discovery_waze",
-            waze_prices(),
-        )
+        requests["waze"] = timed("discovery_waze", discover_waze(service, search, query, waze, radius, waze_metrics))
     # Per-source failures stay isolated; cancellation still propagates to all waiters.
     values = await asyncio.gather(*requests.values(), return_exceptions=True)
     result = dict(zip(requests, values, strict=True))
     if waze_metrics:
         result['_waze_metrics'] = waze_metrics
     return result
+
+
+
+async def discover_waze(service, search, query, waze, radius, waze_metrics):
+    """The shared all-fuel Waze tile, plus up to three coarse cells holding known missing stations."""
+    known = await known_inventory(service, search.origin, search_limit_meters(search))
+    known = [row for row in known if row['source'] == 'waze']
+    merged, seen, returned, loads, hits = {}, set(), 0, 0, 0
+
+    async def fetch(tile):
+        nonlocal returned, loads, hits
+        rows, hit = await service.gate.cached(
+            "waze:all-fuels-v1:" + tile.model_dump_json(),
+            lambda: service.waze.stations(tile, all_fuels=True), refresh=query.force_refresh)
+        loads += int(not hit)
+        hits += int(hit)
+        ids = set()
+        for row in rows:
+            if distance_meters(search.origin, row.location) > search_limit_meters(search):
+                continue
+            ids.add(row.id)
+            key = (row.id, row.fuel_type, row.payment_type)
+            old = merged.get(key)
+            if old is None or (row.price_updated_at or row.fetched_at) >= (old.price_updated_at or old.fetched_at):
+                merged[key] = row
+        returned += len(ids)
+        additional = len(ids - seen)
+        seen.update(ids)
+        return additional
+
+    await fetch(waze)
+    # Only known missing stations justify more Waze reads. Query whole
+    # coarse cells, never one request per known station.
+    cells = {}
+    for row in known:
+        if row['station_id'] not in seen:
+            point = Point.model_validate(row['location'])
+            cell = h3.latlng_to_cell(point.lat, point.lng, 7)
+            cells[cell] = cells.get(cell, 0) + 1
+    attempts = 1
+    for cell in sorted(cells, key=lambda cell: (-cells[cell], cell)):
+        if attempts >= min(4, query.discovery_tiles):
+            break
+        latitude, longitude = h3.cell_to_latlng(cell)
+        point, local_radius = shared_viewport(Point(lat=latitude, lng=longitude), min(1600, radius))
+        tile = waze.model_copy(update={'origin': point, 'radius_meters': local_radius})
+        attempts += 1
+        try:
+            if await fetch(tile) == 0:
+                break  # No marginal station yield; do not repeat overlapping reads.
+        except ProviderError:
+            waze_metrics['waze_partial_failures'] = 1
+            break
+    identifiers = {row['station_id'] for row in known}
+    waze_metrics.update(waze_searches=loads, waze_cache_hits=hits,
+                        waze_observed_stations=len(seen), waze_known_stations=len(identifiers),
+                        waze_known_recovered=len(identifiers & seen),
+                        waze_known_missing=len(identifiers - seen), waze_duplicate_returns=returned-len(seen))
+    return [row for row in merged.values() if row.fuel_type == search.fuel_type], loads == 0
 
 
 def acquired(values, key):
