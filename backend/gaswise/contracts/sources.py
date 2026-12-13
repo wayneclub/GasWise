@@ -1,9 +1,34 @@
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import AwareDatetime, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 from gaswise.contracts.common import Model, Point, Station
+
+# Two-letter codes AAA publishes daily state averages for.
+AAA_STATES = frozenset(
+    "AL AK AZ AR CA CO CT DE DC FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split()
+)
+
+
+class RegionAverage(BaseModel):
+    name: str
+    level: str
+    prices: dict[str, dict[str, Decimal | None]]
+
+
+class AAASnapshot(BaseModel):
+    source: str = "aaa"
+    source_url: str
+    state: str
+    price_as_of: date
+    retrieved_at: datetime
+    update_frequency: str = "daily"
+    currency: str = "USD"
+    volume_unit: str = "US_gallon"
+    regions: list[RegionAverage]
+    county_status: str
 
 
 class GooglePriceSearch(Model):

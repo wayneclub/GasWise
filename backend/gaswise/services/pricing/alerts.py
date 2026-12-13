@@ -6,8 +6,8 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+from gaswise.domain.ports import PushDeliveryError, PushEndpointGone
 from gaswise.domain.pricing.alerts import AlertSignal, SmartAlertPolicy, purchase_condition_key
-from gaswise.providers.notifications.webpush import PushDeliveryError, PushEndpointGone
 
 
 class AlertAuthorizationError(Exception):

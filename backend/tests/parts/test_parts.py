@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from gaswise.app.settings import Settings
 from gaswise.contracts.parts import PartsRequest
 from gaswise.main import create_app
-from gaswise.services.parts.fitment import ApplicationParser, PartsProvider, assess_applications
+from gaswise.providers.parts.fitment import ApplicationParser, PartsProvider, assess_applications
 from tests.support.parts import (
     ROW as ROW,
 )

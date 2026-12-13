@@ -15,7 +15,9 @@ PACKAGE = Path(__file__).resolve().parents[2] / "gaswise"
         ("contracts", ("gaswise.api", "gaswise.app", "gaswise.services", "gaswise.providers")),
         ("domain", ("gaswise.api", "gaswise.app", "gaswise.services", "gaswise.providers")),
         ("providers", ("gaswise.api", "gaswise.app", "gaswise.services")),
-        ("services", ("gaswise.api", "gaswise.app")),
+        # Concrete adapters are wired in gaswise.app; services and HTTP routes see ports only.
+        ("services", ("gaswise.api", "gaswise.app", "gaswise.providers")),
+        ("api", ("gaswise.providers",)),
     ],
 )
 def test_dependency_direction(layer, forbidden):

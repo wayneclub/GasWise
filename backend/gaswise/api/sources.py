@@ -8,6 +8,8 @@ from gaswise.app.runtime import Services
 from gaswise.app.settings import Settings
 from gaswise.contracts.search import Search
 from gaswise.contracts.sources import (
+    AAA_STATES,
+    AAASnapshot,
     GasBuddyBrands,
     GasBuddyPrices,
     GasBuddySearch,
@@ -17,8 +19,7 @@ from gaswise.contracts.sources import (
     MapsWebSearch,
     WazePriceSearch,
 )
-from gaswise.providers.gasbuddy.brands import BRANDS, SOURCE_URL, VERIFIED_ON
-from gaswise.providers.pricing.aaa import STATES, AAASnapshot
+from gaswise.domain.pricing.gasbuddy_brands import BRANDS, SOURCE_URL, VERIFIED_ON
 
 router = APIRouter()
 
@@ -58,7 +59,7 @@ async def aaa_averages(
     operations: OperationRunner = Depends(get_operations),
 ):
     state = state.upper()
-    if state not in STATES:
+    if state not in AAA_STATES:
         raise HTTPException(422, "invalid_us_state")
     return await operations.run(lambda: services.aaa.averages(state))
 

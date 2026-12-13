@@ -112,7 +112,7 @@ async def test_autozone_title_fallback_still_requires_exact_brand_and_number():
 
 async def test_explicit_oem_reference_is_distinct_from_fuzzy_alternative():
     from gaswise.contracts.parts import PartsEvidence
-    from gaswise.services.parts.fitment import retailer_cross_check
+    from gaswise.providers.parts.fitment import retailer_cross_check
 
     rows = [
         {

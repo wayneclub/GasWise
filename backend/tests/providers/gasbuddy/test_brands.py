@@ -3,7 +3,7 @@ from fastapi.testclient import TestClient
 from gaswise.app.settings import Settings
 from gaswise.contracts.sources import GasBuddySearch, gasbuddy_variables
 from gaswise.main import create_app
-from gaswise.providers.gasbuddy.brands import BRANDS
+from gaswise.domain.pricing.gasbuddy_brands import BRANDS
 
 
 def test_brand_catalog_preserves_verified_ids_and_all_brands():

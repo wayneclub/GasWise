@@ -20,6 +20,7 @@ from gaswise.providers.http.parts import PartsHTTP
 from gaswise.providers.http.public import PublicHTTP
 from gaswise.providers.notifications.telegram import TelegramSender
 from gaswise.providers.notifications.webpush import PushSubscriptionCipher, WebPushSender
+from gaswise.providers.parts.fitment import PartsProvider
 from gaswise.providers.pricing.aaa import AAAProvider
 from gaswise.providers.pricing.aaa_http import AAAHTTP
 from gaswise.providers.pricing.demo import DemoComparisonSource, DemoProvider
@@ -34,7 +35,6 @@ from gaswise.providers.vehicles.plate import AutoZonePlateProvider, PlateProvide
 from gaswise.providers.vehicles.specifications import SpecificationProvider
 from gaswise.providers.vehicles.vin import VinProvider
 from gaswise.providers.waze.provider import WazeProvider
-from gaswise.services.parts.fitment import PartsProvider
 from gaswise.services.pricing.alerts import SmartAlerts
 from gaswise.services.pricing.base_collection import BaseCollection
 from gaswise.services.pricing.collection_notifications import CollectionNotifications

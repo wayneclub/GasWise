@@ -108,7 +108,7 @@ def test_generic_other_brand_preserves_mpn_and_model():
 )
 def test_two_retailer_cross_check_never_claims_blocked_source_verified(statuses, scopes, expected, verified):
     from gaswise.contracts.parts import PartsEvidence
-    from gaswise.services.parts.fitment import retailer_cross_check
+    from gaswise.providers.parts.fitment import retailer_cross_check
 
     evidence = [
         PartsEvidence(source=source, status=status, scope=scope, source_url="https://example.com")

@@ -7,7 +7,7 @@ from gaswise.contracts.parts import PartsEvidence, PartsRequest
 from gaswise.providers.parts.autozone import AutoZoneParts
 from gaswise.providers.parts.interchange import InterchangeHTML, discover_interchanges
 from gaswise.providers.parts.oreilly import OReillyParts
-from gaswise.services.parts.fitment import PartsProvider, retailer_cross_check
+from gaswise.providers.parts.fitment import PartsProvider, retailer_cross_check
 from tests.support.parts import URL, Decoder, amazon_html, catalog_html
 
 

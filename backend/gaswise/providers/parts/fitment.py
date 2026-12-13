@@ -16,6 +16,7 @@ from gaswise.providers.parts.autozone import AutoZoneParts
 from gaswise.providers.parts.mann import MannRows, match_mann_rows
 from gaswise.providers.parts.oreilly import OReillyParts
 from gaswise.providers.parts.product import brand_key, identify_amazon
+from gaswise.providers.parts.search import search_parts
 
 
 def retailer_cross_check(evidence):
@@ -174,6 +175,9 @@ class PartsProvider:
         if query.plate and compact(make) != compact(vehicle.make):
             raise ProviderError("plate_vin_vehicle_mismatch")
         return identity, vehicle, vehicle_context, warnings
+
+    async def search(self, query, decoder, plate_provider):
+        return await search_parts(query, self, decoder, plate_provider)
 
     async def resolve(self, query, decoder, plate_provider):
         identity, vehicle, vehicle_context, warnings = await self.vehicle_identity(query, decoder, plate_provider)

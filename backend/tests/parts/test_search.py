@@ -5,7 +5,7 @@ import pytest
 
 from gaswise.contracts.parts import PartsSearchRequest
 from gaswise.contracts.vehicles import VinDecoded
-from gaswise.services.parts.search import search_parts
+from gaswise.providers.parts.search import search_parts
 
 VIN = "1HGCM82633A004352"
 ATTRS = {"year": "2003", "makeId": "59", "modelId": "150", "vehicleTypeId": "1", "engineIds": {"engineBaseId": "123"}}

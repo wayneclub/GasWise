@@ -1,7 +1,7 @@
 from gaswise.contracts.vehicles import FuelAssessment, FuelSpecificationEvidence, VinRequest
 from gaswise.domain.ports import ProviderError
+from gaswise.domain.vehicles.listings import validate_listing_url
 from gaswise.domain.vehicles.specification_assessment import combine_specifications
-from gaswise.providers.vehicles.hertz import validate_listing_url
 from gaswise.services.vehicles.vin_selection import VinSelector
 
 

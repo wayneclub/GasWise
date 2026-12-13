@@ -112,3 +112,17 @@ class VinDecoder(Protocol):
 
 class PlateLookup(Protocol):
     async def vin(self, request: PlateRequest) -> tuple[str, str | None, str | None]: ...
+
+
+class PushDeliveryError(Exception):
+    """A Web Push send failed; the alert may be retried."""
+
+
+class PushEndpointGone(PushDeliveryError):
+    """The browser subscription no longer exists and must be removed."""
+
+
+class TelegramDeliveryError(Exception):
+    def __init__(self, code, retry_seconds=30):
+        self.code, self.retry_seconds = code, retry_seconds
+        super().__init__(code)

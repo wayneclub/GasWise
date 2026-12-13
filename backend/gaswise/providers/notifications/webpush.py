@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pywebpush import WebPushException, webpush
 
+from gaswise.domain.ports import PushDeliveryError, PushEndpointGone
+
 
 class PushSubscriptionCipher:
     def __init__(self, encoded_key: str):
@@ -64,9 +66,3 @@ class WebPushSender:
             raise PushDeliveryError from None
 
 
-class PushDeliveryError(Exception):
-    pass
-
-
-class PushEndpointGone(PushDeliveryError):
-    pass

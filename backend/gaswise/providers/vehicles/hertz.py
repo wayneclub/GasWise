@@ -6,14 +6,7 @@ from html.parser import HTMLParser
 import httpx
 
 from gaswise.domain.ports import ProviderError
-from gaswise.domain.validation.urls import validate_hertz_listing_url
-
-
-def validate_listing_url(url):
-    try:
-        return validate_hertz_listing_url(url)
-    except ValueError:
-        raise ProviderError("hertz_invalid_listing_url") from None
+from gaswise.domain.vehicles.listings import validate_listing_url
 
 
 class VisibleText(HTMLParser):

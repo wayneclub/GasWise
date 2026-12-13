@@ -4,11 +4,7 @@ import http.client
 import json
 import ssl
 
-
-class TelegramDeliveryError(Exception):
-    def __init__(self, code, retry_seconds=30):
-        self.code, self.retry_seconds = code, retry_seconds
-        super().__init__(code)
+from gaswise.domain.ports import TelegramDeliveryError
 
 
 class TelegramSender:

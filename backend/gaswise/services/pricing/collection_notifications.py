@@ -5,8 +5,8 @@ import logging
 import uuid
 from datetime import datetime
 
+from gaswise.domain.ports import TelegramDeliveryError
 from gaswise.domain.pricing.collection_reporting import failure_message, summary_message
-from gaswise.providers.notifications.telegram import TelegramDeliveryError
 
 logger = logging.getLogger(__name__)
 

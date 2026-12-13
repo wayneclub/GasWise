@@ -11,8 +11,8 @@ from urllib.parse import urljoin, urlsplit
 
 from gaswise.contracts.vehicles import FuelSpecificationEvidence
 from gaswise.domain.ports import ProviderError
+from gaswise.domain.vehicles.listings import validate_listing_url
 from gaswise.providers.http.httpx_public import HTTPXPublicReader
-from gaswise.providers.vehicles.hertz import validate_listing_url
 
 
 class SpecHTML(HTMLParser):
