@@ -35,6 +35,6 @@
 | Pricing & Recommendations | [specs/README.md](specs/README.md#pricing--recommendations) | [backend/gaswise/domain/pricing/](../backend/gaswise/domain/pricing), [backend/gaswise/services/pricing/](../backend/gaswise/services/pricing) | None |
 | Price & Route Providers | [specs/README.md](specs/README.md#price--route-providers) | [backend/gaswise/providers/](../backend/gaswise/providers) | None |
 | Vehicles & Fuel Assessment | [specs/README.md](specs/README.md#vehicles--fuel-assessment) | [backend/gaswise/domain/vehicles/](../backend/gaswise/domain/vehicles), [backend/gaswise/services/vehicles/](../backend/gaswise/services/vehicles) | None |
-| Parts & Fitment | [specs/README.md](specs/README.md#parts--fitment) | [backend/gaswise/services/parts/](../backend/gaswise/services/parts), [backend/gaswise/providers/parts/](../backend/gaswise/providers/parts) | None |
+| Parts & Fitment | [specs/README.md](specs/README.md#parts--fitment) | [backend/gaswise/providers/parts/](../backend/gaswise/providers/parts) | None |
 | Frontend & Gateway | [design/README.md](design/README.md) | [frontend/src/](../frontend/src), [frontend/server.mjs](../frontend/server.mjs) | None |
 | Platform & Operations | [architecture/README.md](architecture/README.md) | [backend/gaswise/app/](../backend/gaswise/app), [infra/](../infra), [scripts/](../scripts) | None |

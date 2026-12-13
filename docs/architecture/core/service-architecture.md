@@ -12,21 +12,20 @@ backend/
 │   ├── api/                    # HTTP routes (system, recommendations, smart, sources, history, alerts, locations, vehicles, parts, quality, operations)
 │   ├── contracts/              # Common, alerts, offline, pricing, quality, smart, sources, vehicles and parts schemas
 │   ├── domain/
-│   │   ├── ports.py            # Provider capabilities and errors
-│   │   ├── pricing/            # Comparison, identity, fuel costs, grade policy, alerts, batch/cache/collection policies
-│   │   ├── vehicles/           # Fuel requirements, specification policy and matching
+│   │   ├── ports.py            # Provider capabilities and errors, including notification delivery errors
+│   │   ├── pricing/            # Comparison, ranking, identity, fuel costs, grade policy, GasBuddy brands, alerts, batch/cache/collection policies
+│   │   ├── vehicles/           # Fuel requirements, specification policy, matching and listing URL rules
 │   │   └── validation/         # Pure shared URL validation
 │   ├── services/
-│   │   ├── pricing/            # Search, smart, progressive jobs, base/demand/hot collection, shared cache, alerts, circuit breaker, signer
-│   │   ├── vehicles/           # Vehicle/VIN/plate selection and fuel assessment
-│   │   └── parts/              # Product identification and fitment workflow
+│   │   ├── pricing/            # Search, smart, source gate and merge, progressive jobs, base/demand/hot collection, shared cache, alerts, signer
+│   │   └── vehicles/           # Vehicle/VIN/plate selection and fuel assessment
 │   └── providers/
 │       ├── pricing/            # Registry, aggregation, generic feeds, demo and AAA
-│       ├── gasbuddy/           # Feed/web adapters, sessions, optional browser, brands
+│       ├── gasbuddy/           # Feed/web adapters, sessions, optional browser
 │       ├── google/             # Places, Maps website prices, routes, session renewal
 │       ├── waze/               # Provider, venue details and protocol
 │       ├── vehicles/           # EPA, NHTSA, plate lookup, specifications and Hertz
-│       ├── parts/              # Retailer/manufacturer/product protocol adapters
+│       ├── parts/              # Retailer/manufacturer/product adapters, fitment and retailer search
 │       ├── notifications/      # Telegram collection alerts and Web Push delivery
 │       └── http/               # Shared anonymous, egress pool, and session HTTP transports
 └── tests/
@@ -46,7 +45,9 @@ Executable diagnostics and research scripts are separately organized under `scri
 
 `app/bootstrap.py` constructs concrete providers and services and owns their lifetime. `api/` receives dependencies through FastAPI's `Depends` and invokes application operations. `services/` coordinates workflows; `domain/` owns rules and capabilities. Providers translate upstream protocols into contracts and can reuse domain rules. Contracts depend on other contracts and pure validation.
 
-Core rules and contracts must not import app wiring, HTTP routes, services or providers. Providers must not import services or app wiring. Services must not import app wiring or HTTP routes. Architecture tests enforce these boundaries, including imports inside functions. A shared drivetrain matching rule moved into `domain/vehicles/matching.py` so specification adapters no longer depend on the VIN service.
+Core rules and contracts must not import app wiring, HTTP routes, services or providers. Providers must not import services or app wiring. Services must not import app wiring, HTTP routes or providers: they reach adapters only through `domain/ports.py` protocols injected by `app/bootstrap.py`. HTTP routes must not import providers. Architecture tests enforce these boundaries, including imports inside functions. A shared drivetrain matching rule moved into `domain/vehicles/matching.py` so specification adapters no longer depend on the VIN service. Parts fitment and retailer search are scraping adapters, so they live in `providers/parts/` and routes call them through `services.parts`.
+
+Pricing search keeps I/O and math apart: `services/pricing/search.py` fetches routes, while `domain/pricing/ranking.py` scores, compares and orders candidates without I/O. `services/pricing/source_gate.py` owns per-source caching, request coalescing, concurrency slots and circuit breakers; `services/pricing/source_merge.py` merges each source into one station list.
 
 Choose a module's location based on its responsibility. Domain rules belong under `domain/<domain>/`; orchestration under `services/<domain>/`; remote parsing/requests under `providers/<source>/`. Tests belong in the corresponding area, and reusable test data/fakes belong in `tests/support/`. Do not import helpers from other test cases.
 

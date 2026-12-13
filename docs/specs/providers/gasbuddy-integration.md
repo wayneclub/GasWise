@@ -28,7 +28,7 @@ Observed signed-out requests used `gbcsrf` rather than `Authorization: Bearer`. 
 
 ## Backend separation
 
-`providers/gasbuddy/http_session.py` owns HTTP sessions and source payloads. `providers/gasbuddy/web.py` normalizes quotes and payment conditions. `domain/pricing/comparison.py` owns source evidence and selection; `services/pricing/search.py` owns route costs and rankings. The frontend will only consume versioned HTTP/SSE contracts.
+`providers/gasbuddy/http_session.py` owns HTTP sessions and source payloads. `providers/gasbuddy/web.py` normalizes quotes and payment conditions. `domain/pricing/comparison.py` owns source evidence and selection; `domain/pricing/ranking.py` owns route costs and rankings, and `services/pricing/search.py` fetches the routes. The frontend will only consume versioned HTTP/SSE contracts.
 
 Sessions expire after `GASWISE_GASBUDDY_SESSION_SECONDS` (600 seconds by default), once an in-flight query completes. Idle eviction closes the cookie jar and removes the token. Search changes can reuse the same site session, while every API query requests new price/metadata data. Prices are not cached or archived. Rejection invalidates the session and returns an error without retrying; a later query can establish a fresh anonymous session normally.
 
