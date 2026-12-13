@@ -230,10 +230,24 @@ Standard gate (every package): `npm run preflight` (or the backend + frontend co
 - Browser storage: no IndexedDB schema change is planned; if one becomes necessary it ships with a versioned upgrade and a restore test from an old encrypted backup.
 - Production deploys are never automatic; runtime split stays opt-in until the owner enables it.
 
+## Coordination protocol
+
+Any agent (Claude, Codex, Cursor, Antigravity) MAY resume this work from this file alone.
+
+- One coordinator works through packages in table order; it splits a package into subtasks with disjoint file scopes and reviews every diff before committing.
+- Subtasks MUST NOT commit, stash, reset or restore; the coordinator commits per package on `main`.
+- A package flips to `done` in the table only after the standard gate passes; the Handover below is rewritten at every milestone (subtask landed, package committed, blocker hit).
+- If a session stops mid-package: run `git status`, compare against the package's *Subtasks* list in the Handover, finish or discard only this package's uncommitted files.
+
 ## Handover
 
-- Branch: `main`. Base commit: `5015bfa`.
-- Done: proposal written; P1–P7 verified against source.
-- Not done: V2-00 onward.
-- Tests run: `npm run docs:check` only.
-- Next action: start V2-00 — list *to verify* items, add `backend/tests/golden/` fixtures for ranking and smart results, add the baseline script, record numbers here.
+- Branch: `main`. Base commit: `5015bfa`. Proposal commit: `1522e2a`.
+- Current package: **V2-00 in progress**.
+- Subtasks (disjoint scopes):
+  1. Audit of *to verify* items — read-only; result goes into §2 of this doc.
+  2. Golden behavior tests — `backend/tests/golden/` only.
+  3. Offline baseline script — `scripts/diagnostics/` + `scripts/README.md` only.
+- Done: proposal; P1–P7 verified.
+- Not done: V2-00 subtasks 1–3 not yet landed.
+- Tests run: `npm run docs:check` (0 errors).
+- Next action: if `backend/tests/golden/` or a baseline script exists uncommitted, run `cd backend && uv run pytest -q tests/golden` and the baseline script, review, then commit V2-00 and record the baseline JSON here.
