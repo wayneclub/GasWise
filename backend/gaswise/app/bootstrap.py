@@ -46,11 +46,155 @@ from gaswise.services.pricing.smart import SmartService
 from gaswise.services.vehicles.popular_cache import warm_popular_vehicle_records
 
 
+def run_in_background(stack: AsyncExitStack, coroutine):
+    """Start a long-running task that is cancelled and awaited when the stack closes."""
+    task = asyncio.create_task(coroutine)
+
+    async def stop():
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+    stack.push_async_callback(stop)
+    return task
+
+
+def plate_lookup(settings: Settings, client):
+    if not settings.plate_lookup_enabled:
+        return None
+    if settings.plate_lookup_source == "autozone":
+        return AutoZonePlateProvider(client)
+    return PlateProvider(client, settings.vehicle_databases_api_key.get_secret_value())
+
+
+def gasbuddy_worker(settings: Settings):
+    if settings.gasbuddy_web_transport == "http":
+        proxy = str(settings.gasbuddy_http_proxy) if settings.gasbuddy_http_proxy else None
+        factory = None
+        if settings.gasbuddy_http_client != "httpx":
+            def factory():
+                return CurlHTTPClient(
+                    allowed_hosts={"www.gasbuddy.com"},
+                    preserve_cookies=True,
+                    profile="chrome" if settings.gasbuddy_http_client == "curl_chrome" else None,
+                    proxy=proxy,
+                )
+        return GasBuddyHTTPSession(session_seconds=settings.gasbuddy_session_seconds, client_factory=factory, proxy=proxy)
+    # Browser transports are optional. The default HTTP service never imports Playwright.
+    from gaswise.providers.gasbuddy.anonymous_session import GasBuddyAnonymousSession
+    from gaswise.providers.gasbuddy.browser_worker import GasBuddyBrowserWorker
+
+    session = settings.gasbuddy_web_transport == "session_http"
+    worker_class = GasBuddyAnonymousSession if session else GasBuddyBrowserWorker
+    worker_args = {"session_seconds": settings.gasbuddy_session_seconds} if session else {}
+    return worker_class(
+        settings.gasbuddy_browser_channel,
+        settings.gasbuddy_browser_timeout_seconds,
+        settings.gasbuddy_browser_headless,
+        **worker_args,
+    )
+
+
+async def egress_pool(settings: Settings, stack: AsyncExitStack, worker):
+    """Route GasBuddy, Maps and Waze through one shared, health-checked proxy pool."""
+    await worker.close()
+    quarantine = {}
+    proxies, health = settings.pricing_egress_proxies, settings.pricing_egress_health_file
+    worker = PooledGasBuddySession(proxies, session_seconds=settings.gasbuddy_session_seconds,
+                                   health_file=health, quarantine=quarantine)
+    maps_client = PooledHTTPClient(proxies, health_file=health, quarantine=quarantine)
+    waze_client = PooledHTTPClient(proxies, health_file=health, quarantine=quarantine)
+    stack.push_async_callback(maps_client.aclose)
+    stack.push_async_callback(waze_client.aclose)
+
+    async def probe_forever():
+        await asyncio.sleep(2)
+        while True:
+            try:
+                await worker.probe_all()
+            except asyncio.CancelledError:
+                break
+            except Exception:
+                pass
+            await asyncio.sleep(180)
+
+    run_in_background(stack, probe_forever())
+    return worker, maps_client, waze_client
+
+
+def source_registry(settings: Settings, client, selected, maps_web, waze, web):
+    registry = SourceRegistry()
+    if settings.mode == "demo":
+        registry.register("synthetic", selected)
+        registry.register("gasbuddy_demo", DemoComparisonSource())
+        return registry
+    if settings.maps_web_session_file:
+        registry.register("google_maps_web", maps_web)
+    if waze is not None:
+        registry.register("waze", waze, 50)
+    if settings.mode == "google":
+        registry.register("google_places", selected)
+    if settings.gasbuddy_web_enabled and settings.mode == "google":
+        registry.register("gasbuddy_web", web, 45)
+    elif settings.gasbuddy_web_enabled:
+        registry.disabled(
+            "gasbuddy_web",
+            "raw quotes available at /v1/sources/gasbuddy/prices; station locator required for normalized coordinates",
+        )
+    if settings.gasbuddy_feed_url:
+        registry.register(
+            "gasbuddy",
+            GasBuddyFeedProvider(client, str(settings.gasbuddy_feed_url), settings.gasbuddy_feed_token.get_secret_value()),
+        )
+    for config in settings.price_sources:
+        if not config.enabled:
+            registry.disabled(config.source_id)
+            continue
+        registry.register(
+            config.source_id,
+            HTTPPriceSource(client, config.source_id, str(config.url), config.token.get_secret_value(), config.timeout_seconds),
+            config.timeout_seconds,
+        )
+    return registry
+
+
+async def configure_budget(settings: Settings, store):
+    budget = RequestBudget(store, {
+        "gasbuddy": settings.gasbuddy_requests_per_minute,
+        "maps": settings.maps_requests_per_minute,
+        "waze": settings.waze_requests_per_minute,
+    }, background_daily_limit=settings.hot_pricing_refresh_daily_requests)
+    await store.configure_background_pacing("gasbuddy", settings.gasbuddy_background_pacing_enabled)
+    if not settings.pricing_daily_ramp_enabled:
+        await store.disable_daily_ramp(list(budget.limits))
+        return budget
+    for source in budget.limits:
+        initial = settings.hot_pricing_refresh_daily_requests
+        if source == "gasbuddy" and settings.gasbuddy_background_daily_requests is not None:
+            initial = settings.gasbuddy_background_daily_requests
+        await store.configure_daily_ramp([source], initial, settings.pricing_daily_ramp_floor, settings.pricing_daily_ramp_max)
+    return budget
+
+
+def base_collection(settings: Settings, smart, shared_cache, budget):
+    """Background acquisition that keeps the shared cache warm. Requires shared PostgreSQL."""
+    if shared_cache is None or settings.mode == "demo":
+        raise ValueError("Fixed base collection requires shared PostgreSQL and live mode")
+    return BaseCollection(
+        smart, settings.base_collection_bases, interval=settings.base_collection_interval_seconds,
+        limits=budget.limits, daily_limit=settings.hot_pricing_refresh_daily_requests,
+        egress_lanes=len(settings.pricing_egress_proxies) or 1,
+        coverage_strategy=settings.base_collection_coverage_strategy,
+        base_radius=settings.base_collection_radius_meters,
+        max_radius=settings.base_collection_max_radius_meters,
+        cycle_request_budget=settings.base_collection_cycle_request_budget,
+        gasbuddy_max_pages=settings.base_collection_gasbuddy_max_pages)
+
+
 @asynccontextmanager
 async def build_services(settings: Settings, overrides: ProviderOverrides):
     """Composition root: own transports, adapters and application services."""
-    provider, vehicle_provider = overrides.provider, overrides.vehicles
-    vin_provider, plate_provider = overrides.vin, overrides.plate
+    provider = overrides.provider
     async with AsyncExitStack() as stack:
         client = await stack.enter_async_context(
             httpx.AsyncClient(timeout=httpx.Timeout(15), limits=httpx.Limits(max_connections=30))
@@ -58,249 +202,82 @@ async def build_services(settings: Settings, overrides: ProviderOverrides):
         maps_client = await stack.enter_async_context(httpx.AsyncClient(timeout=httpx.Timeout(15)))
         top_tier = TopTierProvider(client, settings.top_tier_cache_file, settings.top_tier_refresh_hours)
         if settings.top_tier_refresh_enabled:
-            refresher = asyncio.create_task(top_tier.run())
+            run_in_background(stack, top_tier.run())
 
-            async def stop_refresher():
-                refresher.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await refresher
-
-            stack.push_async_callback(stop_refresher)
+        # Vehicles and parts.
         public_specs = PublicHTTP() if settings.vehicle_specifications_transport == "curl" else None
-        vehicles = vehicle_provider or VehicleProvider(
+        vehicles = overrides.vehicles or VehicleProvider(
             client,
             SpecificationProvider(client, public_specs) if settings.vehicle_specifications_enabled else None,
         )
-        vin = vin_provider or VinProvider(client)
+        vin = overrides.vin or VinProvider(client)
         hertz = HertzProvider(client, public_specs)
         parts = PartsProvider(
             client,
             PartsHTTP() if settings.parts_http_transport == "curl" else None,
             retailers_enabled=settings.parts_sources_enabled,
         )
-        plate = plate_provider or (
-            (
-                AutoZonePlateProvider(client)
-                if settings.plate_lookup_source == "autozone"
-                else PlateProvider(client, settings.vehicle_databases_api_key.get_secret_value())
-            )
-            if settings.plate_lookup_enabled
-            else None
-        )
-        google_prices = (
-            GoogleProvider(client, settings.google_api_key.get_secret_value())
-            if settings.google_api_key.get_secret_value()
-            else None
-        )
+        plate = overrides.plate or plate_lookup(settings, client)
+
+        # Price sources.
+        google_key = settings.google_api_key.get_secret_value()
+        google_prices = GoogleProvider(client, google_key) if google_key else None
         selected = provider or (
-            DemoProvider()
-            if settings.mode == "demo"
-            else GoogleProvider(client, settings.google_api_key.get_secret_value())
-            if settings.mode == "google"
+            DemoProvider() if settings.mode == "demo"
+            else GoogleProvider(client, google_key) if settings.mode == "google"
             else None
         )
-        if settings.gasbuddy_web_transport == "http":
-            proxy = str(settings.gasbuddy_http_proxy) if settings.gasbuddy_http_proxy else None
-            factory = (
-                (
-                    lambda: CurlHTTPClient(
-                        allowed_hosts={"www.gasbuddy.com"},
-                        preserve_cookies=True,
-                        profile="chrome" if settings.gasbuddy_http_client == "curl_chrome" else None,
-                        proxy=proxy,
-                    )
-                )
-                if settings.gasbuddy_http_client != "httpx"
-                else None
-            )
-            price_worker = GasBuddyHTTPSession(
-                session_seconds=settings.gasbuddy_session_seconds, client_factory=factory, proxy=proxy
-            )
-        else:
-            # Browser transports are optional. The default HTTP service never imports Playwright.
-            from gaswise.providers.gasbuddy.anonymous_session import GasBuddyAnonymousSession
-            from gaswise.providers.gasbuddy.browser_worker import GasBuddyBrowserWorker
-
-            worker_class = (
-                GasBuddyAnonymousSession
-                if settings.gasbuddy_web_transport == "session_http"
-                else GasBuddyBrowserWorker
-            )
-            worker_args = (
-                {"session_seconds": settings.gasbuddy_session_seconds}
-                if settings.gasbuddy_web_transport == "session_http"
-                else {}
-            )
-            price_worker = worker_class(
-                settings.gasbuddy_browser_channel,
-                settings.gasbuddy_browser_timeout_seconds,
-                settings.gasbuddy_browser_headless,
-                **worker_args,
-            )
+        price_worker = gasbuddy_worker(settings)
+        waze_client = client
         if settings.pricing_egress_proxies:
-            await price_worker.close()
-            shared_quarantine = {}
-            price_worker = PooledGasBuddySession(settings.pricing_egress_proxies,
-                                                session_seconds=settings.gasbuddy_session_seconds,
-                                                health_file=settings.pricing_egress_health_file,
-                                                quarantine=shared_quarantine)
-            maps_client = PooledHTTPClient(settings.pricing_egress_proxies, health_file=settings.pricing_egress_health_file,
-                                          quarantine=shared_quarantine)
-            waze_client = PooledHTTPClient(settings.pricing_egress_proxies, health_file=settings.pricing_egress_health_file,
-                                          quarantine=shared_quarantine)
-            stack.push_async_callback(maps_client.aclose)
-            stack.push_async_callback(waze_client.aclose)
-
-            async def run_egress_prober():
-                await asyncio.sleep(2)
-                while True:
-                    try:
-                        await price_worker.probe_all()
-                    except asyncio.CancelledError:
-                        break
-                    except Exception:
-                        pass
-                    await asyncio.sleep(180)
-
-            probe_task = asyncio.create_task(run_egress_prober())
-
-            async def stop_egress_prober():
-                probe_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await probe_task
-
-            stack.push_async_callback(stop_egress_prober)
-        else:
-            waze_client = client
+            price_worker, maps_client, waze_client = await egress_pool(settings, stack, price_worker)
         stack.push_async_callback(price_worker.close)
-        loader = price_worker.snapshot
         web = GasBuddyWebProvider(
             client,
             locator=selected if settings.mode == "google" else None,
-            snapshot_loader=loader,
+            snapshot_loader=price_worker.snapshot,
             transport=settings.gasbuddy_web_transport,
         )
         aaa = AAAProvider(AAAHTTP())
         maps_web = MapsWebProvider(maps_client, settings.maps_web_session_file)
         waze = (
-            WazeProvider(
-                waze_client,
-                settings.waze_session_file,
-                settings.waze_login_file,
-                settings.waze_auto_login,
-            )
+            WazeProvider(waze_client, settings.waze_session_file, settings.waze_login_file, settings.waze_auto_login)
             if settings.waze_enabled
             else None
         )
-        gasbuddy_web = web
-        registry = SourceRegistry()
-        if settings.mode == "demo":
-            registry.register("synthetic", selected)
-            registry.register("gasbuddy_demo", DemoComparisonSource())
-        else:
-            if settings.maps_web_session_file:
-                registry.register("google_maps_web", maps_web)
-            if waze is not None:
-                registry.register("waze", waze, 50)
-            if settings.mode == "google":
-                registry.register("google_places", selected)
-            if settings.gasbuddy_web_enabled and settings.mode == "google":
-                registry.register("gasbuddy_web", web, 45)
-            elif settings.gasbuddy_web_enabled:
-                registry.disabled(
-                    "gasbuddy_web",
-                    "raw quotes available at /v1/sources/gasbuddy/prices; station locator required for normalized coordinates",
-                )
-            if settings.gasbuddy_feed_url:
-                registry.register(
-                    "gasbuddy",
-                    GasBuddyFeedProvider(
-                        client,
-                        str(settings.gasbuddy_feed_url),
-                        settings.gasbuddy_feed_token.get_secret_value(),
-                    ),
-                )
-            for config in settings.price_sources:
-                if config.enabled:
-                    registry.register(
-                        config.source_id,
-                        HTTPPriceSource(
-                            client,
-                            config.source_id,
-                            str(config.url),
-                            config.token.get_secret_value(),
-                            config.timeout_seconds,
-                        ),
-                        config.timeout_seconds,
-                    )
-                else:
-                    registry.disabled(config.source_id)
-        source_registry = registry
+        registry = source_registry(settings, client, selected, maps_web, waze, web)
         price_provider = registry.provider()
         if provider is None and settings.mode != "prices_only":
             selected = registry.provider(selected)
-        website_router = (
-            MapsWebRouteProvider(maps_client, maps_web) if settings.maps_web_routes_enabled else None
-        )
+
+        # Routing and ranking.
+        website_router = MapsWebRouteProvider(maps_client, maps_web) if settings.maps_web_routes_enabled else None
         live_router = website_router or (
             selected if settings.mode == "google" and settings.google_routes_enabled else None
         )
-        service = (
-            SearchService(selected, settings.mode, vehicles=vehicles, top_tier=top_tier)
-            if settings.mode == "demo"
-            else (
-                SearchService(
-                    registry.provider(live_router), settings.mode, vehicles=vehicles, top_tier=top_tier
-                )
-                if live_router
-                else None
-            )
-        )
-        shared_cache = None
-        alerts = None
+        if settings.mode == "demo":
+            service = SearchService(selected, settings.mode, vehicles=vehicles, top_tier=top_tier)
+        elif live_router:
+            service = SearchService(registry.provider(live_router), settings.mode, vehicles=vehicles, top_tier=top_tier)
+        else:
+            service = None
+
+        # Shared PostgreSQL state: cross-user cache, request budgets and alerts.
+        store = shared_cache = alerts = budget = None
         if settings.database_url.get_secret_value():
             store = await PostgresPricingCache.connect(settings.database_url.get_secret_value())
             stack.push_async_callback(store.close)
             await store.seed_station_inventory()
             if isinstance(vehicles, VehicleProvider):
                 vehicles.persistent_cache = store
-                vehicle_warm_task = asyncio.create_task(warm_popular_vehicle_records(vehicles))
-
-                async def stop_vehicle_warmup():
-                    vehicle_warm_task.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await vehicle_warm_task
-
-                stack.push_async_callback(stop_vehicle_warmup)
+                run_in_background(stack, warm_popular_vehicle_records(vehicles))
             shared_cache = SharedPricingCache(store, settings.pricing_cache_fresh_seconds)
             stack.push_async_callback(shared_cache.close)
-            budget = RequestBudget(store, {
-                "gasbuddy": settings.gasbuddy_requests_per_minute,
-                "maps": settings.maps_requests_per_minute,
-                "waze": settings.waze_requests_per_minute,
-            }, background_daily_limit=settings.hot_pricing_refresh_daily_requests)
-            await store.configure_background_pacing("gasbuddy", settings.gasbuddy_background_pacing_enabled)
-            if settings.pricing_daily_ramp_enabled:
-                for source in budget.limits:
-                    initial = settings.hot_pricing_refresh_daily_requests
-                    if source == "gasbuddy" and settings.gasbuddy_background_daily_requests is not None:
-                        initial = settings.gasbuddy_background_daily_requests
-                    await store.configure_daily_ramp([source], initial,
-                                                     settings.pricing_daily_ramp_floor, settings.pricing_daily_ramp_max)
-            else:
-                await store.disable_daily_ramp(list(budget.limits))
-            price_worker.request_budget = budget
-            maps_web.request_budget = budget
-            if website_router is not None:
-                website_router.request_budget = budget
-            if waze is not None:
-                waze.request_budget = budget
-            cleanup_task = asyncio.create_task(shared_cache.maintain())
-            async def stop_cache_cleanup():
-                cleanup_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await cleanup_task
-            stack.push_async_callback(stop_cache_cleanup)
+            budget = await configure_budget(settings, store)
+            for budgeted in (price_worker, maps_web, website_router, waze):
+                if budgeted is not None:
+                    budgeted.request_budget = budget
+            run_in_background(stack, shared_cache.maintain())
             if settings.smart_alerts_enabled:
                 alerts = SmartAlerts(
                     store,
@@ -308,14 +285,8 @@ async def build_services(settings: Settings, overrides: ProviderOverrides):
                     WebPushSender(settings.push_vapid_private_key.get_secret_value(), settings.push_vapid_subject),
                     settings.push_vapid_public_key.get_secret_value(),
                 )
-                alert_task = asyncio.create_task(alerts.run())
+                run_in_background(stack, alerts.run())
 
-                async def stop_smart_alerts():
-                    alert_task.cancel()
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await alert_task
-
-                stack.push_async_callback(stop_smart_alerts)
         smart = SmartService(
             await store.snapshot_signing_key() if shared_cache is not None else secrets.token_bytes(32),
             settings.mode,
@@ -331,47 +302,18 @@ async def build_services(settings: Settings, overrides: ProviderOverrides):
             shared_cache=shared_cache,
         )
         stack.push_async_callback(smart.close)
+
+        # Background collection.
         if settings.base_collection_enabled:
-            if shared_cache is None or settings.mode == "demo":
-                raise ValueError("Fixed base collection requires shared PostgreSQL and live mode")
-            smart.base_collection = BaseCollection(
-                smart, settings.base_collection_bases, interval=settings.base_collection_interval_seconds,
-                limits=budget.limits, daily_limit=settings.hot_pricing_refresh_daily_requests,
-                egress_lanes=len(settings.pricing_egress_proxies) or 1,
-                coverage_strategy=settings.base_collection_coverage_strategy,
-                base_radius=settings.base_collection_radius_meters,
-                max_radius=settings.base_collection_max_radius_meters,
-                cycle_request_budget=settings.base_collection_cycle_request_budget,
-                gasbuddy_max_pages=settings.base_collection_gasbuddy_max_pages)
+            smart.base_collection = base_collection(settings, smart, shared_cache, budget)
             await smart.base_collection.initialize()
-            base_task = asyncio.create_task(smart.base_collection.run())
-
-            async def stop_base_collection():
-                base_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await base_task
-
-            stack.push_async_callback(stop_base_collection)
-        if settings.base_collection_enabled and smart.maps_web is not None:
-            patrol = InventoryPatrol(smart, settings.hot_pricing_refresh_daily_requests)
-            patrol_task = asyncio.create_task(patrol.run())
-            async def stop_inventory_patrol():
-                patrol_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await patrol_task
-            stack.push_async_callback(stop_inventory_patrol)
+            run_in_background(stack, smart.base_collection.run())
+            if smart.maps_web is not None:
+                run_in_background(stack, InventoryPatrol(smart, settings.hot_pricing_refresh_daily_requests).run())
         if settings.collection_telegram_enabled:
             sender = TelegramSender(settings.collection_telegram_bot_token, settings.collection_telegram_chat_id,
                                     settings.collection_telegram_thread_id)
-            notifier = CollectionNotifications(store, sender)
-            notification_task = asyncio.create_task(notifier.run())
-
-            async def stop_collection_notifications():
-                notification_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await notification_task
-
-            stack.push_async_callback(stop_collection_notifications)
+            run_in_background(stack, CollectionNotifications(store, sender).run())
         if settings.hot_pricing_refresh_enabled:
             if shared_cache is None or settings.mode == "demo":
                 raise ValueError("Hot pricing refresh requires shared PostgreSQL cache and live mode")
@@ -381,14 +323,7 @@ async def build_services(settings: Settings, overrides: ProviderOverrides):
                 limits=budget.limits,
                 daily_limit=settings.hot_pricing_refresh_daily_requests,
             )
-            hot_task = asyncio.create_task(smart.hot_refresh.run())
-
-            async def stop_hot_refresh():
-                hot_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await hot_task
-
-            stack.push_async_callback(stop_hot_refresh)
+            run_in_background(stack, smart.hot_refresh.run())
         yield Services(
             vehicles=vehicles,
             vin=vin,
@@ -400,8 +335,8 @@ async def build_services(settings: Settings, overrides: ProviderOverrides):
             aaa=aaa,
             maps_web=maps_web,
             waze=waze,
-            gasbuddy_web=gasbuddy_web,
-            source_registry=source_registry,
+            gasbuddy_web=web,
+            source_registry=registry,
             price_provider=price_provider,
             service=service,
             smart=smart,
