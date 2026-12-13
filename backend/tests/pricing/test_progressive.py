@@ -80,3 +80,31 @@ async def test_progressive_manager_prunes_stale_jobs():
 
     manager.prune()
     assert "stale_job" not in manager.jobs
+
+
+@pytest.mark.asyncio
+async def test_sources_finishing_together_are_ranked_once_in_declared_order():
+    release = asyncio.Event()
+    service = MagicMock()
+    service.demo = None
+    service.gasbuddy = service.maps_web = service.waze = object()
+
+    async def collect(query, sources):
+        await release.wait()
+        return next(iter(sources))
+
+    service.collect = collect
+    manager = ProgressiveSearchManager(service)
+    merges = []
+
+    async def merge(results):
+        merges.append(list(results))
+        return MagicMock()
+
+    manager.merge_results = merge
+    await manager.start(SmartSearch(origin=Point(lat=34.0, lng=-118.0)))
+    await asyncio.sleep(0)
+    release.set()
+    await asyncio.gather(*manager.tasks)
+    assert merges == [["gasbuddy", "maps", "waze"]]
+    await manager.close()

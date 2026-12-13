@@ -250,7 +250,7 @@ async def test_progressive_empty_town_is_complete_not_source_failure():
 
     service = SmartService(b"test", "prices_only", maps_web=EmptyMaps(), router=CountingProvider())
     job = await service.start_progressive_search(SmartSearch(origin=Point(lat=34, lng=-118), calculate_routes=True))
-    await asyncio.gather(*service.progressive_tasks)
+    await asyncio.gather(*service.progressive.tasks)
     state = await service.poll_progressive_search(job.job_id)
     assert state.status == "complete"
     assert state.result.snapshot.stations == []
@@ -267,7 +267,7 @@ async def test_progressive_all_failed_sources_preserve_failure_evidence():
 
     service = SmartService(b"test", "prices_only", waze=BrokenWaze(), router=CountingProvider())
     job = await service.start_progressive_search(SmartSearch(origin=Point(lat=34, lng=-118), calculate_routes=True))
-    await asyncio.gather(*service.progressive_tasks)
+    await asyncio.gather(*service.progressive.tasks)
     state = await service.poll_progressive_search(job.job_id)
     assert state.status == "complete"
     assert state.result.snapshot.stations == []
@@ -933,7 +933,7 @@ async def test_waze_login_failure_keeps_other_sources_and_ranking(progressive):
     try:
         if progressive:
             job = await service.start_progressive_search(query)
-            await asyncio.gather(*service.progressive_tasks)
+            await asyncio.gather(*service.progressive.tasks)
             state = await service.poll_progressive_search(job.job_id)
             assert state.status == 'complete'
             result = state.result

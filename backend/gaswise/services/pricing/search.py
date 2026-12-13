@@ -90,7 +90,7 @@ class SearchService:
         if len(selections) > candidate_limit:
             from gaswise.domain.pricing.comparison import distance_meters
 
-            selections.sort(key=lambda s: distance_meters(query.origin, s.station.location))
+            selections.sort(key=lambda s: (distance_meters(query.origin, s.station.location), s.key))
             explicit = [s for s in selections if s.key in query.comparison_station_ids]
             nearby = [s for s in selections if s.key not in query.comparison_station_ids]
             selections = [*nearby[:max(0, candidate_limit - len(explicit))], *explicit]
@@ -280,16 +280,22 @@ class SearchService:
             preference = None
             if strategy == "best_value":
                 ordered, preference = prefer_top_tier(ordered)
-            # Decision ranges must use the category's cost basis, independent of
-            # the user's selected strategy. These are copies, with no new routes.
-            for index, row in enumerate(ordered):
-                row = row.model_copy(deep=True)
-                delta = cost_of(row)["time"] if strategy == "best_value" else Decimal(0)
-                row.price_comparison.comparable_cost_min = money(cost_of(row)["lower_fuel"] + delta)
-                row.price_comparison.comparable_cost_max = money(cost_of(row)["upper_fuel"] + delta)
-                ordered[index] = row
-            leaderboards[strategy] = ordered[:3]
-            winner = ordered[0] if ordered else None
+            # Decision ranges use the category's cost basis, independent of the user's
+            # selected strategy. Only the displayed leaderboard rows are copied.
+            def bounds(row, strategy=strategy):
+                cost = cost_of(row)
+                delta = cost["time"] if strategy == "best_value" else Decimal(0)
+                return money(cost["lower_fuel"] + delta), money(cost["upper_fuel"] + delta)
+
+            board = []
+            for row in ordered[:3]:
+                low, high = bounds(row)
+                comparison = row.price_comparison.model_copy(
+                    update={"comparable_cost_min": low, "comparable_cost_max": high}
+                )
+                board.append(row.model_copy(update={"price_comparison": comparison}))
+            leaderboards[strategy] = board
+            winner = board[0] if board else None
             recommendations[strategy] = StrategyRecommendation(
                 station_key=winner.price_comparison.station_key if winner else None,
                 station=winner.station if winner else None,
@@ -297,7 +303,7 @@ class SearchService:
                 generalized_trip_cost=winner.generalized_trip_cost if winner else None,
                 extra_travel_minutes=winner.extra_travel_minutes if winner else None,
                 top_tier_preferred_over=preference,
-                decision=decide(ordered, statuses, strategy) if available else None,
+                decision=decide(ordered, statuses, strategy, bounds) if available else None,
                 unavailable_reason="requires_on_route_trip"
                 if not available
                 else "no_eligible_stations"
@@ -335,7 +341,11 @@ class SearchService:
         )
 
 
-def decide(results, statuses, strategy):
+def comparison_bounds(row):
+    return row.price_comparison.comparable_cost_min, row.price_comparison.comparable_cost_max
+
+
+def decide(results, statuses, strategy, bounds=comparison_bounds):
     if not results:
         return Decision(
             recommended_station_id=None,
@@ -364,8 +374,7 @@ def decide(results, statuses, strategy):
         others
         and all(r.price_comparison.quality == "corroborated" and r.freshness == "fresh" for r in results)
         and all(s.status == "ok" for s in statuses)
-        and winner.price_comparison.comparable_cost_max
-        < min(r.price_comparison.comparable_cost_min for r in others)
+        and bounds(winner)[1] < min(bounds(r)[0] for r in others)
     ):
         state, reason = (
             "robust",

@@ -10,7 +10,7 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from time import monotonic, perf_counter
 
-from gaswise.contracts.common import Point, Route, SourceStatus, Station
+from gaswise.contracts.common import Route
 from gaswise.contracts.search import Search
 from gaswise.contracts.smart import (
     ProgressiveSearchState,
@@ -19,7 +19,6 @@ from gaswise.contracts.smart import (
     SmartSnapshot,
     SnapshotRoute,
 )
-from gaswise.contracts.sources import GooglePriceSearch, MapsWebSearch
 from gaswise.domain.ports import (
     InvalidSnapshotSignatureError,
     PriceSnapshot,
@@ -34,12 +33,8 @@ from gaswise.domain.ports import (
 from gaswise.domain.pricing.comparison import (
     comparison_price,
     distance_meters,
-    ineligible,
-    merged_opening,
-    search_limit_meters,
     select_prices,
 )
-from gaswise.domain.pricing.identity import inventory_match, located_inventory_match, site_match
 from gaswise.domain.pricing.payment import snapshot_history
 from gaswise.domain.pricing.route_estimates import estimate_route
 from gaswise.domain.pricing.shared_cache import background_acquisition
@@ -47,56 +42,17 @@ from gaswise.domain.pricing.top_tier import tag_top_tier
 from gaswise.domain.vehicles.fuel_policy import check_vehicle_fuel, resolve_fuel_query
 from gaswise.services.pricing.cache import TTLCache
 from gaswise.services.pricing.circuit_breaker import CircuitBreakerRegistry
-from gaswise.services.pricing.discovery import acquire, acquired
+from gaswise.services.pricing.discovery import acquire
 from gaswise.services.pricing.progressive import ProgressiveSearchManager
 from gaswise.services.pricing.regional import address_region, benchmarks, match_benchmark
 from gaswise.services.pricing.search import SearchService
 from gaswise.services.pricing.shared_cache import cache_observations
+from gaswise.services.pricing.source_merge import Collection, merge_sources
 from gaswise.services.pricing.signer import SnapshotSigner, canonical, snapshot_bytes
 
 
 def point_key(point):
     return point.lat, point.lng
-
-
-def gasbuddy_station(quote, matched=None):
-    """GasBuddy's own coordinates place a quote; a matched Google place adds identity and ratings."""
-    common = dict(
-        id=quote.id,
-        name=quote.name,
-        address=quote.address,
-        price_per_gallon=quote.price_per_gallon,
-        fuel_type=quote.fuel_type,
-        payment_type=quote.payment_type,
-        price_updated_at=quote.price_updated_at,
-        fetched_at=quote.fetched_at,
-        source="gasbuddy_web",
-        membership_required=quote.membership_required,
-    )
-    if matched is None:
-        return Station(
-            **common,
-            canonical_id=f"gasbuddy:{quote.id}",
-            location=quote.location,
-            attribution=["GasBuddy"],
-            details={"source_url": quote.source_url, "location_source": "gasbuddy_web"},
-        )
-    return Station(
-        **common,
-        canonical_id=f"google_places:{matched.place_id}",
-        location=matched.location,
-        attribution=["GasBuddy", "Google Maps"],
-        rating=matched.rating,
-        review_count=matched.review_count,
-        rating_source=matched.rating_source,
-        details={
-            "opening_status": matched.opening_status,
-            "source_url": quote.source_url,
-            "location_source_name": matched.name,
-            "location_source": "google_maps_web",
-        },
-        **merged_opening(matched),
-    )
 
 
 class SnapshotProvider:
@@ -166,41 +122,17 @@ class SmartService:
         self.signer = SnapshotSigner(secret)
         self.progressive = ProgressiveSearchManager(self)
 
-    @property
-    def progressive_jobs(self):
-        return self.progressive.jobs
-
-    @property
-    def progressive_tasks(self):
-        return self.progressive.tasks
-
-    @property
-    def progressive_slots(self):
-        return self.progressive.slots
-
     def sign(self, snapshot):
         return self.signer.sign(snapshot)
 
     async def search(self, query):
         return await self.coalesce("search:" + query.model_dump_json(), lambda: self.collect(query))
 
-    def _progressive_state(self, job):
-        return self.progressive._state(job)
-
-    def _prune_progressive_jobs(self):
-        self.progressive.prune()
-
     async def start_progressive_search(self, query):
         return await self.progressive.start(query)
 
     async def poll_progressive_search(self, job_id, after_revision=None):
         return await self.progressive.poll(job_id, after_revision=after_revision)
-
-    async def _run_progressive_search(self, job, query):
-        return await self.progressive._run_search(job, query)
-
-    async def _merge_progressive_results(self, results):
-        return await self.progressive.merge_results(results)
 
     async def cached(self, key, operation, seconds=90, refresh=False):
         source = key.split(":", 1)[0]
@@ -327,334 +259,40 @@ class SmartService:
         )
         vehicle = vehicle_override
         if search.vehicle_id is not None and vehicle is None:
-            if self.vehicles is None:
-                raise VehicleCatalogNotConfiguredError()
-            vehicle = await self.vehicles.vehicle(search.vehicle_id)
+            vehicle = await self._vehicle(search.vehicle_id)
         search = resolve_fuel_query(search, vehicle)
         if vehicle is not None:
             check_vehicle_fuel(vehicle, search)
         calls = {"gasbuddy_search": 0, "google_nearby": 0, "google_text_search": 0, "routes": 0}
         if vehicle is not None:
             calls["vehicle_catalog_lookup"] = int(vehicle_override is None)
-        statuses, warnings, stations, unlocated = [], [], [], []
+        c = Collection(search=search, calls=calls)
         if vehicle and vehicle.fuel_recommendation:
-            warnings.extend(vehicle.fuel_recommendation.assessment_warnings)
-        raw = None
-        maps_inventory = []
-        # Crosswalks use every discovered place; the snapshot keeps only the nearest ones.
-        matching_inventory = []
-        discovery_area_covered = None
-        discovery_metrics = {}
+            c.warnings.extend(vehicle.fuel_recommendation.assessment_warnings)
         if self.demo is not None:
-            stations = await self.demo.stations(search.model_copy(update={"max_results": 10}))
-            statuses.append(SourceStatus(source="synthetic", status="ok", quote_count=len(stations)))
+            c.stations = await self.demo.stations(search.model_copy(update={"max_results": 10}))
+            c.status("synthetic", quote_count=len(c.stations))
         else:
             acquisitions = await acquire(self, search, query, stage_timings, sources)
-            if "gasbuddy" in acquisitions:
-                try:
-                    # Do not apply ranking choices at acquisition time.
-                    raw, hit = acquired(acquisitions, "gasbuddy")
-                    calls["gasbuddy_search"] += int(not hit)
-                    calls["gasbuddy_pages"] = raw.page_requests if not hit else 0
-                    calls["_cache_hits"] = calls.get("_cache_hits", 0) + int(hit)
-                    warnings.extend(raw.warnings)
-                except ProviderError as error:
-                    calls["gasbuddy_search"] += int(not getattr(error, "cache_hit", False))
-                    calls["_cache_hits"] = calls.get("_cache_hits", 0) + int(getattr(error, "cache_hit", False))
-                    statuses.append(
-                        SourceStatus(source="gasbuddy_web", status="unavailable", detail=str(error))
-                    )
-            if "maps" in acquisitions:
-                # Explicit session source replaces paid Nearby discovery. Never
-                # fall back to paid Places calls after a website failure.
-                calls["google_maps_web_search"] = 0
-                calls["google_maps_web_details"] = 0
-                try:
-                    # Each website response is one bounded page; discovery reports how much
-                    # of the area those pages proved complete, never claims exhaustiveness.
-                    outcomes, discovery_area_covered = acquired(acquisitions, "maps")
-                    inventory_by_id, quotes_by_id = {}, {}
-                    detail_requests = 0
-                    for index, outcome in enumerate(outcomes):
-                        if isinstance(outcome, ProviderError):
-                            error = outcome
-                            calls["google_maps_web_search"] += int(not getattr(error, "cache_hit", False))
-                            calls["_cache_hits"] = calls.get("_cache_hits", 0) + int(getattr(error, "cache_hit", False))
-                            warnings.append(f"Discovery stopped for viewport {index + 1}: {error}")
-                            continue
-                        tile, hit = outcome
-                        discovery_metrics.update(tile.discovery_metrics)
-                        calls["google_maps_web_search"] += int(not hit)
-                        calls["_cache_hits"] = calls.get("_cache_hits", 0) + int(hit)
-                        detail_requests += tile.detail_requests if not hit else 0
-                        for item in tile.inventory:
-                            if distance_meters(search.origin, item.location) <= search_limit_meters(search):
-                                old = inventory_by_id.get(item.place_id)
-                                inventory_by_id[item.place_id] = item.model_copy(update=merged_opening(old, item)) if old else item
-                        for item in tile.stations:
-                            if distance_meters(search.origin, item.location) <= search_limit_meters(search):
-                                key = (item.source, item.id, item.payment_type)
-                                old = quotes_by_id.get(key)
-                                quotes_by_id[key] = item.model_copy(update=merged_opening(old, item)) if old else item
-                    if not inventory_by_id and not any(not isinstance(outcome, BaseException) for outcome in outcomes):
-                        raise ProviderError("google_maps_web_discovery_unavailable")
-                    if discovery_area_covered < 0.995:
-                        warnings.append(
-                            f"Maps discovery surveyed an estimated {discovery_area_covered:.0%} of the search area within its "
-                            "request budget; stations farther out may be missing."
-                        )
-                    # A small, explicit address lookup budget recovers stations omitted
-                    # from generic Maps viewports. Require the same full US address.
-                    calls["google_maps_web_station_lookup"] = 0
-                    if raw is not None and query.station_lookup_limit:
-                        known_zips = {item.address.rsplit(" ", 1)[-1][:5] for item in inventory_by_id.values() if item.address}
-                        candidates = {}
-                        for quote in raw.prices:
-                            age = (datetime.now(UTC) - quote.price_updated_at).total_seconds() / 60 if quote.price_updated_at else None
-                            if quote.location is not None or age is None or age < -5 or age > search.max_price_age_minutes or inventory_match(list(inventory_by_id.values()), quote.address):
-                                continue
-                            candidates.setdefault(quote.address, quote)
-                        candidates = sorted(candidates.values(), key=lambda q: (q.postal_code[:5] not in known_zips, q.price_per_gallon))
-                        for quote in candidates[:query.station_lookup_limit]:
-                            lookup = MapsWebSearch(origin=search.origin, fuel_type=search.fuel_type, radius_meters=search.radius_meters, max_results=10, search_text="gas station " + quote.address)
-                            try:
-                                located, hit = await self.cached("maps:" + lookup.model_dump_json(), lambda: self.maps_web.prices(lookup), seconds=90, refresh=query.force_refresh)
-                                calls["google_maps_web_station_lookup"] += int(not hit)
-                                calls["_cache_hits"] = calls.get("_cache_hits", 0) + int(hit)
-                                matched = inventory_match(located.inventory, quote.address)
-                                if matched is not None:
-                                    inventory_by_id[matched.place_id] = matched
-                                    for item in located.stations:
-                                        if item.canonical_id == "google_places:" + matched.place_id:
-                                            quotes_by_id[(item.source, item.id, item.payment_type)] = item
-                            except ProviderError as error:
-                                calls["google_maps_web_station_lookup"] += int(not getattr(error, "cache_hit", False))
-                                calls["_cache_hits"] = calls.get("_cache_hits", 0) + int(getattr(error, "cache_hit", False))
-                                warnings.append("Station address lookup stopped: " + str(error))
-                                break
-                    discovery_metrics['maps_inventory_truncated'] = max(0, len(inventory_by_id) - 250)
-                    if discovery_metrics.get('maps_known_missing', 0):
-                        warnings.append(f"{discovery_metrics['maps_known_missing']} previously known Maps stations were not rediscovered; retained inventory is labeled separately without current prices or opening claims.")
-                    data = tile.model_copy(update={
-                        "inventory": sorted(inventory_by_id.values(), key=lambda item: (item.discovery_state == 'known', distance_meters(search.origin, item.location)))[:250],
-                        "stations": list(quotes_by_id.values()),
-                        "detail_requests": detail_requests,
-                    })
-                    maps_inventory = data.inventory
-                    matching_inventory = [item for item in inventory_by_id.values() if item.discovery_state == 'observed']
-                    stations.extend(data.stations)
-                    warnings.extend(data.warnings)
-                    calls["google_maps_web_details"] = data.detail_requests
-                    statuses.append(
-                        SourceStatus(source="google_maps_web", status="ok", quote_count=len(data.stations))
-                    )
-                except ProviderError as error:
-                    statuses.append(
-                        SourceStatus(source="google_maps_web", status="unavailable", detail=str(error))
-                    )
-                if raw is not None:
-                    saved_mappings = await self.shared_cache.mappings("gasbuddy_web", [q.id for q in raw.prices]) if self.shared_cache else {}
-                    mapped_inventory = {f"google_places:{row.place_id}": row for row in matching_inventory}
-                    for quote in raw.prices:
-                        matched = mapped_inventory.get(saved_mappings.get(quote.id))
-                        # Revalidate a persisted link against current provider coordinates.
-                        if matched is not None and (quote.location is None or distance_meters(quote.location, matched.location) > 75):
-                            matched = None
-                        if matched is None:
-                            matched = site_match(matching_inventory, quote)
-                        if matched is None and quote.location is None:
-                            unlocated.append(quote)
-                            continue
-                        stations.append(gasbuddy_station(quote, matched))
-                    statuses.append(
-                        SourceStatus(
-                            source="gasbuddy_web",
-                            status="ok",
-                            quote_count=sum(s.source == "gasbuddy_web" for s in stations),
-                        )
-                    )
-                    warnings.append(
-                        f"{len(unlocated)} GasBuddy quotes lack an unambiguous inventory address match."
-                    )
-            elif self.google is not None and sources is None:
-                # Current GasBuddy contract has no verified coordinates: one nearby
-                # inventory replaces N per-station Text Search calls. No extra price refresh.
-                calls["google_nearby"] += 1
-                google_error = None
-                try:
-                    data = await self.google.nearby_places(
-                        GooglePriceSearch(
-                            origin=search.origin,
-                            fuel_type=search.fuel_type,
-                            radius_meters=search.radius_meters,
-                            max_results=20,
-                        )
-                    )
-                    google_prices = self.google.prices_from_places(data, search)
-                except ProviderError as error:
-                    google_error = str(error)
-                    data, google_prices = {"places": []}, []
-                    warnings.append(
-                        "Google unavailable; raw GasBuddy quotes remain available without guessed locations."
-                    )
-                if raw is not None:
-                    for quote in raw.prices:
-                        located = self.google.locate_from_places(data, quote)
-                        if located is None:
-                            if quote.location is not None:
-                                stations.append(gasbuddy_station(quote))
-                            else:
-                                unlocated.append(quote)
-                            continue
-                        place_id, point = located
-                        place = next((p for p in data.get("places", []) if p.get("id") == place_id), {})
-                        stations.append(
-                            Station(
-                                id=quote.id,
-                                canonical_id=f"google_places:{place_id}",
-                                name=quote.name,
-                                location=Point(**point),
-                                address=quote.address,
-                                price_per_gallon=quote.price_per_gallon,
-                                fuel_type=quote.fuel_type,
-                                payment_type=quote.payment_type,
-                                price_updated_at=quote.price_updated_at,
-                                fetched_at=quote.fetched_at,
-                                source="gasbuddy_web",
-                                membership_required=quote.membership_required,
-                                attribution=["GasBuddy", "Google Maps"],
-                                rating=place.get("rating"),
-                                review_count=place.get("userRatingCount"),
-                                rating_source="Google Maps" if place.get("rating") is not None else None,
-                                details=self.google.opening_details(place),
-                                **self.google.opening(place),
-                            )
-                        )
-                    statuses.append(
-                        SourceStatus(source="gasbuddy_web", status="ok", quote_count=len(stations))
-                    )
-                    warnings.append(
-                        f"{len(unlocated)} GasBuddy quotes could not be matched to this nearby inventory."
-                    )
-                # Prefer usable, dated GasBuddy prices. Google fills gaps only;
-                # it is not unconditionally mixed into every station's evidence.
-                usable = {
-                    st.canonical_id
-                    for st in stations
-                    if ineligible(st, search, datetime.now(UTC)) is None and st.price_updated_at is not None
-                }
-                supplements = [st for st in google_prices if f"google_places:{st.id}" not in usable]
-                stations.extend(supplements)
-                statuses.append(
-                    SourceStatus(
-                        source="google_places",
-                        status="unavailable" if google_error else "ok",
-                        quote_count=len(supplements),
-                        detail=google_error,
-                    )
-                )
-            elif raw is not None:
-                located = [gasbuddy_station(quote) for quote in raw.prices if quote.location is not None]
-                unlocated = [quote for quote in raw.prices if quote.location is None]
-                stations.extend(located)
-                statuses.append(SourceStatus(source="gasbuddy_web", status="ok", quote_count=len(located)))
-                if unlocated:
-                    warnings.append(
-                        "Some GasBuddy quotes have no coordinates; their location and cost ranking are unavailable."
-                    )
-            if "waze" in acquisitions:
-                calls["waze_search"] = 0
-                try:
-                    quotes, hit = acquired(acquisitions, "waze")
-                    metrics = acquisitions.get('_waze_metrics', {})
-                    discovery_metrics.update(metrics)
-                    calls["waze_search"] += metrics.get('waze_searches', int(not hit))
-                    calls["_cache_hits"] = calls.get("_cache_hits", 0) + metrics.get('waze_cache_hits', int(hit))
-                    gasbuddy_sites = [s for s in stations if (s.canonical_id or "").startswith("gasbuddy:")]
-                    for quote in quotes:
-                        quote = quote.model_copy(update={"details": {**quote.details, "location_source": "waze"}})
-                        matched = located_inventory_match(matching_inventory, quote)
-                        if matched is None and (site := site_match(gasbuddy_sites, quote)) is not None:
-                            quote = quote.model_copy(update={"canonical_id": site.canonical_id})
-                        if matched is not None:
-                            quote = quote.model_copy(
-                                update={
-                                    "canonical_id": f"google_places:{matched.place_id}",
-                                    "location": matched.location,
-                                    **merged_opening(quote, matched),
-                                    "details": {**quote.details, "regional_address": matched.address, "location_source": "google_maps_web"},
-                                    "rating": matched.rating if matched.rating is not None else quote.rating,
-                                    "review_count": matched.review_count if matched.rating is not None else quote.review_count,
-                                    "rating_source": matched.rating_source if matched.rating is not None else quote.rating_source,
-                                    "membership_required": quote.membership_required
-                                    or next(
-                                        (
-                                            s.membership_required
-                                            for s in stations
-                                            if s.canonical_id == f"google_places:{matched.place_id}"
-                                            and s.membership_required
-                                        ),
-                                        None,
-                                    ),
-                                }
-                            )
-                        stations.append(quote)
-                    statuses.append(SourceStatus(source="waze", status="ok", quote_count=len(quotes)))
-                    warnings.append("Waze payment conditions and numeric octane are unverified.")
-                except ProviderError as error:
-                    calls["waze_search"] += int(not getattr(error, "cache_hit", False))
-                    calls["_cache_hits"] = calls.get("_cache_hits", 0) + int(getattr(error, "cache_hit", False))
-                    statuses.append(SourceStatus(source="waze", status="unavailable", detail=str(error)))
-            if sources is None and not any(s.status == "ok" for s in statuses):
-                # Preserve the actionable deferral code when every configured source
-                # failed because no verified US pricing lane was available.
-                if statuses and all(s.detail == "pricing_egress_unavailable" for s in statuses):
-                    raise ProviderError("pricing_egress_unavailable")
-                raise ProviderError("smart_price_sources_unavailable")
-        if self.top_tier is not None:
-            # Tagged once at acquisition and signed with the snapshot; reranks reuse the tags.
-            stations = tag_top_tier(stations, self.top_tier.index)
-        if self.shared_cache is not None:
-            await self.shared_cache.observe(stations)
-            if hasattr(self.shared_cache, "payment_history"):
-                try:
-                    history = await self.shared_cache.payment_history(stations)
-                    stations = [s.model_copy(update={"payment_history": snapshot_history(s, history.get(s.canonical_id, [])) if s.payment_type == "unknown" else []}) for s in stations]
-                except ProviderError:
-                    warnings.append("Station payment history unavailable; no history estimate used.")
+            await merge_sources(self, acquisitions, c, query, sources)
+        await self._enrich(c)
         now = datetime.now(UTC)
         snapshot = SmartSnapshot(
             query=search,
             estimate_unrouted_routes=query.estimate_unrouted_routes,
             acquisition_options={key: getattr(query, key) for key in ("gasbuddy_page_limit", "discovery_tiles", "maps_detail_limit", "station_lookup_limit")},
-            stations=stations,
-            source_statuses=statuses,
+            stations=c.stations,
+            source_statuses=c.statuses,
             source_cache=cache_observations.get() or {},
             collected_at=now,
             expires_at=now + timedelta(minutes=10),
-            warnings=warnings,
-            unlocated_gasbuddy=unlocated[:100],
-            discovery_area_covered=discovery_area_covered,
-            discovery_metrics=discovery_metrics,
-            inventory=maps_inventory,
+            warnings=c.warnings,
+            unlocated_gasbuddy=c.unlocated[:100],
+            discovery_area_covered=c.discovery_area_covered,
+            discovery_metrics=c.discovery_metrics,
+            inventory=c.maps_inventory,
             vehicle=vehicle,
         )
-        async def averages():
-            if self.aaa is None:
-                return
-            states = sorted({state for st in stations if (state := address_region(st.address)[1])})[:3]
-            for state in states:
-                try:
-                    data, hit = await self.cached("aaa:" + state, lambda: self.aaa.averages(state), seconds=21600)
-                    calls["aaa_averages"] = calls.get("aaa_averages", 0) + int(not hit)
-                    calls["_cache_hits"] = calls.get("_cache_hits", 0) + int(hit)
-                    snapshot.regional_averages.extend(benchmarks(data, search.fuel_type))
-                except ProviderError as error:
-                    hit = getattr(error, "cache_hit", False)
-                    calls["aaa_averages"] = calls.get("aaa_averages", 0) + int(not hit)
-                    calls["_cache_hits"] = calls.get("_cache_hits", 0) + int(hit)
-                    snapshot.warnings.append("AAA regional average unavailable for " + state)
-
         discovery_done = perf_counter()
 
         async def timed(name, operation):
@@ -667,10 +305,10 @@ class SmartService:
         if query.calculate_routes:
             await asyncio.gather(
                 timed("routes", self.collect_routes(snapshot, min(query.route_limit, 20) if query.estimate_unrouted_routes else query.route_limit, calls)),
-                timed("aaa_averages", averages()),
+                timed("aaa_averages", self._regional_averages(snapshot, c)),
             )
         else:
-            await timed("aaa_averages", averages())
+            await timed("aaa_averages", self._regional_averages(snapshot, c))
         routes_done = perf_counter()
         signature = self.sign(snapshot)
         ranking = await self.rank(snapshot, search) if query.calculate_routes else None
@@ -682,6 +320,44 @@ class SmartService:
             "total": round((perf_counter() - started) * 1000, 1),
         }
         return SmartResult(snapshot=snapshot, signature=signature, ranking=ranking, cache_hits=calls.pop("_cache_hits", 0), upstream_calls=calls, timings_ms=timings_ms)
+
+    async def _vehicle(self, vehicle_id):
+        if self.vehicles is None:
+            raise VehicleCatalogNotConfiguredError()
+        return await self.vehicles.vehicle(vehicle_id)
+
+    async def _enrich(self, c):
+        if self.top_tier is not None:
+            # Tagged once at acquisition and signed with the snapshot; reranks reuse the tags.
+            c.stations = tag_top_tier(c.stations, self.top_tier.index)
+        if self.shared_cache is None:
+            return
+        await self.shared_cache.observe(c.stations)
+        if not hasattr(self.shared_cache, "payment_history"):
+            return
+        try:
+            history = await self.shared_cache.payment_history(c.stations)
+        except ProviderError:
+            c.warnings.append("Station payment history unavailable; no history estimate used.")
+            return
+        c.stations = [
+            s.model_copy(update={"payment_history": snapshot_history(s, history.get(s.canonical_id, [])) if s.payment_type == "unknown" else []})
+            for s in c.stations
+        ]
+
+    async def _regional_averages(self, snapshot, c):
+        if self.aaa is None:
+            return
+        states = sorted({state for st in c.stations if (state := address_region(st.address)[1])})[:3]
+        for state in states:
+            try:
+                data, hit = await self.cached("aaa:" + state, lambda state=state: self.aaa.averages(state), seconds=21600)
+            except ProviderError as error:
+                c.count_error("aaa_averages", error)
+                snapshot.warnings.append("AAA regional average unavailable for " + state)
+                continue
+            c.count("aaa_averages", hit)
+            snapshot.regional_averages.extend(benchmarks(data, c.search.fuel_type))
 
     async def collect_routes(self, snapshot, route_limit, calls):
         search = snapshot.query

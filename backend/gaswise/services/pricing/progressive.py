@@ -134,16 +134,24 @@ class ProgressiveSearchManager:
                         return source, None
 
                 tasks = [asyncio.create_task(collect_source(source)) for source in sources]
-                results = []
+                results = {}
+                pending = set(tasks)
                 try:
-                    for completed in asyncio.as_completed(tasks):
-                        source, result = await completed
-                        job["completed_sources"].append(source)
-                        if result is not None:
-                            results.append(result)
-                            merged = await self.merge_results(results)
+                    while pending:
+                        # Sources finishing together are merged and ranked once, not once each.
+                        done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                        arrived = False
+                        for completed in done:
+                            source, result = completed.result()
+                            job["completed_sources"].append(source)
+                            if result is not None:
+                                results[source] = result
+                                arrived = True
+                        if arrived:
+                            # Merge in declared source order so arrival timing cannot change the result.
+                            merged = await self.merge_results([results[name] for name in sources if name in results])
                             job.update(
-                                status="partial" if len(job["completed_sources"]) < len(sources) else "complete",
+                                status="partial" if pending else "complete",
                                 revision=job["revision"] + 1,
                                 result=merged,
                                 updated_at=monotonic(),
@@ -166,8 +174,9 @@ class ProgressiveSearchManager:
             self.notify(job)
 
     async def merge_results(self, results: List[SmartResult]) -> SmartResult:
-        newest = results[-1]
-        snapshot = newest.snapshot.model_copy(deep=True)
+        # Build on the result that carries routes; a failed source's snapshot has none.
+        base = max(results, key=lambda r: (r.snapshot.baseline is not None, len(r.snapshot.routes)))
+        snapshot = base.snapshot.model_copy(deep=True)
         snapshot.discovery_metrics = {
             key: value
             for result in results

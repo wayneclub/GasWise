@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import json
 import os
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -91,6 +92,8 @@ async def test_existing_postgres_shares_results_refresh_leases_budget_and_cleans
         await store.pool.execute("UPDATE gaswise.query_cache SET payload=$2::jsonb WHERE key=$1",key,json.dumps(payload))
         assert not (await store.read(key)).payload["prices"]
         await store.cleanup()
+        stored = json.loads(await store.pool.fetchval("SELECT payload FROM gaswise.query_cache WHERE key=$1",key))
+        assert not stored["prices"]
         assert not await store.pool.fetchval("SELECT count(*) FROM gaswise.quotes WHERE station_id=$1",station_id)
         assert await store.pool.fetchval("SELECT count(*) FROM gaswise.stations WHERE station_id=$1",station_id) == 1
         assert not (await store.read(key)).payload["prices"]
@@ -239,3 +242,25 @@ async def test_smart_alert_postgres_lifecycle_is_authorized_deduplicated_and_cas
         await store.pool.execute("DELETE FROM gaswise.alert_installations WHERE id=$1", installation_id)
         await store.pool.execute("DELETE FROM gaswise.quote_history WHERE station_id=$1", station_id)
         await store.close()
+
+
+async def test_base_jobs_upsert_in_one_batch_and_merged_maps_job_inherits_schedule():
+    store = await PostgresPricingCache.connect(os.environ["GASWISE_TEST_DATABASE_URL"])
+    try:
+        base = "integration_" + uuid.uuid4().hex
+        descriptor = {"lat": 34, "lng": -118}
+        def job(fuel, **extra):
+            return {"id": f"{base}:maps:{fuel}", "base": base, "source": "maps", "fuel": fuel,
+                    "descriptor": {**descriptor, "fuel_type": fuel}, "population_priority": 1, **extra}
+        await store.configure_base_jobs([job("regular"), job("premium", mandatory=True)])
+        await store.pool.execute("UPDATE gaswise.base_collection_jobs SET last_success=now()-interval '1 hour',next_due=now()+interval '2 hours' WHERE base=$1", base)
+        jobs = [job("regular"), job("premium", mandatory=True), job("all", request_reserve=3)]
+        await store.configure_base_jobs(jobs)
+        rows = {r["fuel"]: r for r in await store.pool.fetch("SELECT * FROM gaswise.base_collection_jobs WHERE base=$1", base)}
+        assert set(rows) == {"regular", "premium", "all"}
+        assert rows["premium"]["mandatory"] and rows["all"]["request_reserve"] == 3
+        assert rows["all"]["last_success"] == rows["regular"]["last_success"]
+        assert list(rows["all"]["schedule_inherited_from"]) == [f"{base}:maps:premium", f"{base}:maps:regular"]
+    finally:
+        await store.pool.execute("DELETE FROM gaswise.base_collection_jobs WHERE base LIKE 'integration_%'")
+        await store.pool.close()

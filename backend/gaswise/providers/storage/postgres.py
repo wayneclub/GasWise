@@ -119,31 +119,41 @@ class PostgresPricingCache(CollectionEvents, WarmQueries, HotspotCoverage, Stati
         async with self.pool.acquire() as connection, connection.transaction():
             await connection.execute("SELECT pg_advisory_xact_lock(743103132)")
             await connection.execute("UPDATE gaswise.base_collection_jobs SET enabled=false WHERE NOT(id=ANY($1::text[]))", [job["id"] for job in jobs])
-            for job in jobs:
+            # One set-based upsert instead of one round trip per job (last duplicate id wins, as before).
+            jobs = list({job["id"]: job for job in jobs}.values())
+            await connection.execute("""
+                INSERT INTO gaswise.base_collection_jobs(id,base,source,fuel,descriptor,population_priority,mandatory,request_reserve)
+                SELECT * FROM unnest($1::text[],$2::text[],$3::text[],$4::text[],$5::jsonb[],$6::int[],$7::bool[],$8::int[])
+                ON CONFLICT(id) DO UPDATE SET enabled=true,
+                next_due=CASE WHEN base_collection_jobs.descriptor IS DISTINCT FROM EXCLUDED.descriptor
+                              THEN now() ELSE base_collection_jobs.next_due END,
+                descriptor=EXCLUDED.descriptor,population_priority=EXCLUDED.population_priority,
+                mandatory=EXCLUDED.mandatory,request_reserve=EXCLUDED.request_reserve
+            """, [j["id"] for j in jobs], [j["base"] for j in jobs], [j["source"] for j in jobs],
+                [j["fuel"] for j in jobs], [json.dumps(j["descriptor"]) for j in jobs],
+                [j["population_priority"] for j in jobs], [j.get("mandatory", False) for j in jobs],
+                [j.get("request_reserve", 1) for j in jobs])
+            merged = [j for j in jobs if j["source"] == "maps" and j["fuel"] == "all"]
+            if merged:
+                # Only inherit compatible full old-grade coverage. Never overwrite
+                # a running/newly completed job or invent a successful observation.
                 await connection.execute("""
-                    INSERT INTO gaswise.base_collection_jobs(id,base,source,fuel,descriptor,population_priority,mandatory,request_reserve)
-                    VALUES($1,$2,$3,$4,$5::jsonb,$6,$7,$8) ON CONFLICT(id) DO UPDATE SET enabled=true,
-                    next_due=CASE WHEN base_collection_jobs.descriptor IS DISTINCT FROM EXCLUDED.descriptor
-                                  THEN now() ELSE base_collection_jobs.next_due END,
-                    descriptor=EXCLUDED.descriptor,population_priority=EXCLUDED.population_priority,
-                    mandatory=EXCLUDED.mandatory,request_reserve=EXCLUDED.request_reserve
-                """, job["id"], job["base"], job["source"], job["fuel"], json.dumps(job["descriptor"]), job["population_priority"], job.get("mandatory", False), job.get("request_reserve", 1))
-
-                if job["source"] == "maps" and job["fuel"] == "all":
-                    # Only inherit compatible full old-grade coverage. Never overwrite
-                    # a running/newly completed job or invent a successful observation.
-                    await connection.execute("""
-                        WITH prior AS (
-                            SELECT min(last_success) AS checked,min(next_due) AS due,array_agg(id ORDER BY fuel) AS parents
-                            FROM gaswise.base_collection_jobs
-                            WHERE base=$2 AND source='maps' AND fuel IN ('regular','premium')
-                              AND descriptor-'fuel_type'-'detail_limit' = $3::jsonb-'fuel_type'-'detail_limit'
-                            HAVING count(*)=2 AND bool_and(last_success IS NOT NULL)
-                        ) UPDATE gaswise.base_collection_jobs j SET last_success=prior.checked,next_due=prior.due,
-                            schedule_inherited_from=prior.parents
-                        FROM prior WHERE j.id=$1 AND j.last_success IS NULL AND j.failures=0
-                            AND (j.lease_until IS NULL OR j.lease_until<=now())
-                    """, job["id"], job["base"], json.dumps(job["descriptor"]))
+                    WITH target AS (
+                        SELECT * FROM unnest($1::text[],$2::text[],$3::jsonb[]) AS t(id,base,descriptor)
+                    ), prior AS (
+                        SELECT target.id,min(p.last_success) AS checked,min(p.next_due) AS due,
+                            array_agg(p.id ORDER BY p.fuel) AS parents
+                        FROM target JOIN gaswise.base_collection_jobs p
+                          ON p.base=target.base AND p.source='maps' AND p.fuel IN ('regular','premium')
+                         AND p.descriptor-'fuel_type'-'detail_limit' = target.descriptor-'fuel_type'-'detail_limit'
+                        GROUP BY target.id
+                        HAVING count(*)=2 AND bool_and(p.last_success IS NOT NULL)
+                    ) UPDATE gaswise.base_collection_jobs j SET last_success=prior.checked,next_due=prior.due,
+                        schedule_inherited_from=prior.parents
+                    FROM prior WHERE j.id=prior.id AND j.last_success IS NULL AND j.failures=0
+                        AND (j.lease_until IS NULL OR j.lease_until<=now())
+                """, [j["id"] for j in merged], [j["base"] for j in merged],
+                    [json.dumps(j["descriptor"]) for j in merged])
 
     async def batch_progress(self):
         async with self.pool.acquire() as connection, connection.transaction(readonly=True):
@@ -876,11 +886,16 @@ class PostgresPricingCache(CollectionEvents, WarmQueries, HotspotCoverage, Stati
             (stale_until <= now() OR payload IS NULL) AND (lease_until IS NULL OR lease_until <= now())
         """)
         # Expired quotes must also disappear from still-live response blobs.
-        rows = await self.pool.fetch("SELECT key,payload FROM gaswise.query_cache WHERE payload IS NOT NULL")
-        for row in rows:
-            payload = json.loads(row["payload"])
-            pruned = prune_quotes(payload)
-            if pruned != payload:
-                await self.pool.execute("""
-                    UPDATE gaswise.query_cache SET payload=$2::jsonb WHERE key=$1 AND payload=$3::jsonb
-                """, row["key"], json.dumps(pruned), json.dumps(payload))
+        # Stream rows instead of loading every blob; write all changes in one batch.
+        changes = []
+        async with self.pool.acquire() as connection, connection.transaction(readonly=True):
+            async for row in connection.cursor("SELECT key,payload FROM gaswise.query_cache WHERE payload IS NOT NULL", prefetch=200):
+                payload = json.loads(row["payload"])
+                pruned = prune_quotes(payload)
+                if pruned != payload:
+                    changes.append((row["key"], json.dumps(pruned), row["payload"]))
+        if changes:
+            # The payload guard skips rows rewritten by a concurrent fetch since they were read.
+            await self.pool.executemany("""
+                UPDATE gaswise.query_cache SET payload=$2::jsonb WHERE key=$1 AND payload=$3::jsonb
+            """, changes)

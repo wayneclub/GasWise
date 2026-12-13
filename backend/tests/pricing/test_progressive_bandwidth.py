@@ -9,9 +9,9 @@ from tests.support.smart import CountingProvider
 async def test_poll_does_not_retransmit_a_snapshot_the_browser_already_has():
     service = SmartService(b'test', 'demo', demo=CountingProvider())
     job = await service.start_progressive_search(SmartSearch(origin=Point(lat=34,lng=-118), calculate_routes=True))
-    await asyncio.gather(*service.progressive_tasks)
+    await asyncio.gather(*service.progressive.tasks)
     state = await service.poll_progressive_search(job.job_id)
-    service.progressive_jobs[job.job_id]['status'] = 'partial'
+    service.progressive.jobs[job.job_id]['status'] = 'partial'
     response = await service.progressive.poll(job.job_id, after_revision=state.revision, wait_seconds=0)
     assert response.status == 'partial'
     assert response.result is None

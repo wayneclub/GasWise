@@ -277,3 +277,19 @@ async def test_preferred_brand_breaks_ties_without_overriding_lower_cost():
     cheaper = other.model_copy(update={"price_per_gallon": Decimal("5.00")})
     result = await SearchService(Prices([cheaper, shell]), "demo").search(query)
     assert result.results[0].station.id == "a"
+
+
+def test_selection_does_not_depend_on_source_arrival_order():
+    """Progressive search merges sources in completion order; the result must not change."""
+    from gaswise.contracts.common import Point
+
+    canonical = quote(price="6.00")
+    far = quote("gasbuddy_web", "gb1", "5.50", canonical_id="google_places:a").model_copy(
+        update={"location": Point(lat=ORIGIN.lat + 0.003, lng=ORIGIN.lng)}
+    )
+    first, _, _ = select([canonical, far])
+    second, _, _ = select([far, canonical])
+    assert [(s.key, s.station.source, s.station.price_per_gallon) for s in first] == [
+        (s.key, s.station.source, s.station.price_per_gallon) for s in second
+    ]
+    assert first[0].station.source == "google_places"

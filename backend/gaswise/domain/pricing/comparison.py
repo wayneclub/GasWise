@@ -118,6 +118,10 @@ def select_prices(stations: list[Station], query: Search, now: datetime):
     inference_query = query.model_copy(update={"payment_type": "cash_or_credit", "allow_unknown_payment": True})
     qualified = [s for s in stations if ineligible(s, inference_query, now) is None
                  and closed_reason([s], query) is None and top_tier_reason([s], query) is None]
+    # Payment peers must share identity, so index once instead of scanning every station.
+    peers_by_identity: dict = {}
+    for s in qualified:
+        peers_by_identity.setdefault(s.canonical_id or (s.source, s.id), []).append(s)
     for station in stations:
         inference = station_octane_inference(station, query)
         history = []
@@ -126,7 +130,7 @@ def select_prices(stations: list[Station], query: Search, now: datetime):
                 history.append(Station.model_validate(row))
             except (ValidationError, TypeError, ValueError):
                 continue
-        payment = infer_payment(station, qualified, history, now)
+        payment = infer_payment(station, peers_by_identity.get(station.canonical_id or (station.source, station.id), []), history, now)
         station = station.model_copy(update={"payment_inference": payment})
         adjustment = query.unknown_payment_credit_markup if station.payment_type == "unknown" and query.payment_type != "cash" else Decimal(0)
         if station.payment_type == "unknown" and query.payment_type != "cash" and payment["classification"] in {"same_price", "credit"}:
@@ -147,7 +151,9 @@ def select_prices(stations: list[Station], query: Search, now: datetime):
             excluded += len(records)
             continue
         eligible, evidence = [], []
-        anchor = records[0]
+        # Anchor on the canonical record itself, never on whichever source arrived first:
+        # progressive search merges sources in completion order.
+        anchor = min(records, key=lambda r: (f"{r.source}:{r.id}" != key, r.source, r.id, r.payment_type, r.price_per_gallon))
         # A mislocated crosswalk record is not evidence about this station's hours.
         in_place = [r for r in records if distance_meters(anchor.location, r.location) <= 75]
         closed = closed_reason(in_place, query) or top_tier_reason(in_place, query)
