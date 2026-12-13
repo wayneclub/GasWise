@@ -113,8 +113,37 @@ def net_purchase_price(station: Station, query: Search) -> Decimal:
     return comparison_price(station) * (1 - cashback_rate(station, query))
 
 
-def select_prices(stations: list[Station], query: Search, now: datetime):
-    groups: dict[str, list[Station]] = {}
+def identity(station):
+    """Explicit crosswalk only. Nearby stations or similar brand names are not identity evidence."""
+    return station.canonical_id or f"{station.source}:{station.id}"
+
+
+def prepare_station(station, peers, query, now):
+    """Attach payment and octane inference and the payment-adjusted comparison price."""
+    inference = station_octane_inference(station, query)
+    history = []
+    for row in station.payment_history:
+        try:
+            history.append(Station.model_validate(row))
+        except (ValidationError, TypeError, ValueError):
+            continue
+    payment = infer_payment(station, peers, history, now)
+    station = station.model_copy(update={"payment_inference": payment})
+    unknown_card = station.payment_type == "unknown" and query.payment_type != "cash"
+    adjustment = query.unknown_payment_credit_markup if unknown_card else Decimal(0)
+    if unknown_card and payment["classification"] in {"same_price", "credit"}:
+        adjustment = Decimal(0)
+        if payment.get("spread") is not None and payment["classification"] == "same_price" and payment.get("basis") != "uniform_brand_terms":
+            adjustment = Decimal(payment["spread"])
+    elif unknown_card and payment["classification"] == "cash" and payment["spread"] is not None:
+        adjustment = Decimal(payment["spread"])
+        station = station.model_copy(update={"comparison_price_min": station.price_per_gallon, "comparison_price_max": station.price_per_gallon + Decimal(payment["spread_max"])})
+        payment["basis"] = "station_history_estimate"
+    return station.model_copy(update={"octane_inference": inference, "comparison_price_per_gallon": station.price_per_gallon + adjustment if adjustment else None, "payment_price_adjustment": adjustment})
+
+
+def group_stations(stations, query, now):
+    """Prepared records grouped by station identity, in first-seen order."""
     inference_query = query.model_copy(update={"payment_type": "cash_or_credit", "allow_unknown_payment": True})
     qualified = [s for s in stations if ineligible(s, inference_query, now) is None
                  and closed_reason([s], query) is None and top_tier_reason([s], query) is None]
@@ -122,165 +151,176 @@ def select_prices(stations: list[Station], query: Search, now: datetime):
     peers_by_identity: dict = {}
     for s in qualified:
         peers_by_identity.setdefault(s.canonical_id or (s.source, s.id), []).append(s)
+    groups: dict[str, list[Station]] = {}
     for station in stations:
-        inference = station_octane_inference(station, query)
-        history = []
-        for row in station.payment_history:
-            try:
-                history.append(Station.model_validate(row))
-            except (ValidationError, TypeError, ValueError):
-                continue
-        payment = infer_payment(station, peers_by_identity.get(station.canonical_id or (station.source, station.id), []), history, now)
-        station = station.model_copy(update={"payment_inference": payment})
-        adjustment = query.unknown_payment_credit_markup if station.payment_type == "unknown" and query.payment_type != "cash" else Decimal(0)
-        if station.payment_type == "unknown" and query.payment_type != "cash" and payment["classification"] in {"same_price", "credit"}:
-            adjustment = Decimal(0)
-            if payment.get("spread") is not None and payment["classification"] == "same_price" and payment.get("basis") != "uniform_brand_terms":
-                adjustment = Decimal(payment["spread"])
-        elif station.payment_type == "unknown" and query.payment_type != "cash" and payment["classification"] == "cash" and payment["spread"] is not None:
-            adjustment = Decimal(payment["spread"])
-            station = station.model_copy(update={"comparison_price_min": station.price_per_gallon, "comparison_price_max": station.price_per_gallon + Decimal(payment["spread_max"])})
-            payment["basis"] = "station_history_estimate"
-        station = station.model_copy(update={"octane_inference": inference, "comparison_price_per_gallon": station.price_per_gallon + adjustment if adjustment else None, "payment_price_adjustment": adjustment})
-        # Explicit crosswalk only. Nearby stations or similar brand names are not sufficient identity evidence.
-        key = station.canonical_id or f"{station.source}:{station.id}"
-        groups.setdefault(key, []).append(station)
+        peers = peers_by_identity.get(station.canonical_id or (station.source, station.id), [])
+        station = prepare_station(station, peers, query, now)
+        groups.setdefault(identity(station), []).append(station)
+    return groups
+
+
+def screen_records(key, records, query, now):
+    """Evidence for every record, and the records eligible to price this station."""
+    eligible, evidence = [], []
+    # Anchor on the canonical record itself, never on whichever source arrived first:
+    # progressive search merges sources in completion order.
+    anchor = min(records, key=lambda r: (f"{r.source}:{r.id}" != key, r.source, r.id, r.payment_type, r.price_per_gallon))
+    # A mislocated crosswalk record is not evidence about this station's hours.
+    in_place = [r for r in records if distance_meters(anchor.location, r.location) <= 75]
+    closed = closed_reason(in_place, query) or top_tier_reason(in_place, query)
+    for record in records:
+        reason = closed or ineligible(record, query, now)
+        if distance_meters(anchor.location, record.location) > 75:
+            reason = "station_mapping_location_mismatch"
+        evidence.append(
+            PriceEvidence(
+                source=record.source,
+                provider_station_id=record.id,
+                price_per_gallon=record.price_per_gallon,
+                price_updated_at=record.price_updated_at,
+                payment_type=record.payment_type,
+                octane=record.octane,
+                octane_inference=record.octane_inference,
+                eligible=reason is None,
+                exclusion_reason=reason,
+            )
+        )
+        if not reason:
+            eligible.append(record)
+    return eligible, evidence
+
+
+def pick_quote(eligible, query, now):
+    """The quote that prices the station, and the newest usable timestamp (None if unknown)."""
+    # Use known timestamps first. A user source preference breaks ties within 30 minutes
+    # of the newest quote, never outweighs an arbitrarily newer observation.
+    known = [r for r in eligible if r.payment_type != "unknown" and r.price_updated_at is not None and (now-r.price_updated_at).total_seconds() <= 86400]
+    # Select purchase conditions before timestamp cohorts: unknown never silently replaces a valid card quote.
+    candidates = known or eligible
+    dated = [r for r in candidates if r.price_updated_at is not None]
+    newest = max((r.price_updated_at for r in dated), default=None)
+    cohort = [r for r in dated if (newest - r.price_updated_at).total_seconds() <= 1800] if newest else candidates
+
+    def preference(record):
+        priority = (
+            query.preferred_sources.index(record.source)
+            if record.source in query.preferred_sources
+            else len(query.preferred_sources)
+        )
+        return (
+            record.payment_type == "unknown",
+            priority,
+            -(record.price_updated_at.timestamp() if record.price_updated_at else 0),
+            record.source,
+            record.id,
+        )
+
+    # All-payment searches compare net purchase prices, retaining raw payment provenance.
+    if query.payment_type == "cash_or_credit":
+        return min(cohort, key=lambda r: (r.payment_type == "unknown", net_purchase_price(r, query), preference(r))), newest
+    return min(cohort, key=preference), newest
+
+
+def changed_quotes(eligible, winner):
+    """Newer unknown-payment reports that disagree: change evidence, not a verified card price."""
+    if winner.price_updated_at is None:
+        return []
+    return [r for r in eligible if r.payment_type == "unknown" and r.price_updated_at is not None
+            and (r.price_updated_at-winner.price_updated_at).total_seconds() > 1800
+            and abs(comparison_price(r)-comparison_price(winner)) > Decimal("0.05")]
+
+
+def with_place_metadata(winner, records):
+    """Fill details and rating from co-located records; the winner's own values take precedence."""
+    metadata = {}
+    peers = [r for r in records if distance_meters(winner.location, r.location) <= 75]
+    for peer in peers:
+        for field, value in peer.details.items():
+            if value is not None and value != []:
+                metadata.setdefault(field, value)
+    metadata.update({k: v for k, v in winner.details.items() if v is not None and v != []})
+    rated = next((r for r in [winner, *peers] if r.rating is not None), winner)
+    return winner.model_copy(update={"details": metadata, "rating": rated.rating, "review_count": rated.review_count, "rating_source": rated.rating_source})
+
+
+def purchase_conditions(record):
+    return record.payment_type, record.octane, record.membership_required
+
+
+def mark_comparable(evidence, records, winner):
+    """Only exactly matching purchase conditions corroborate; unknown ones stay as evidence."""
+    target = purchase_conditions(winner)
+    for item, record in zip(evidence, records, strict=True):
+        item.comparable = item.eligible and purchase_conditions(record) == target
+        if not item.comparable:
+            item.comparison_exclusion_reason = item.exclusion_reason or "purchase_conditions_not_comparable"
+
+
+def select_station(key, records, query, now, warnings):
+    """One Selection for a station identity, or None when no record is eligible."""
+    eligible, evidence = screen_records(key, records, query, now)
+    if not eligible:
+        return None, len(records)
+    excluded = len(records) - len(eligible)
+    if query.required_octane is not None and any(r.octane is None for r in eligible):
+        warnings.append(
+            "Octane eligibility uses a sourced regional estimate; confirm the pump label. "
+            "Station " + key + " is not pump-verified."
+        )
+    winner, newest = pick_quote(eligible, query, now)
+    changed = changed_quotes(eligible, winner)
+    if changed:
+        bounds = [comparison_price(winner), *[comparison_price(r) for r in changed]]
+        winner = winner.model_copy(update={"comparison_price_min": min(bounds), "comparison_price_max": max(bounds)})
+        warnings.append(f"Possible price change at {key}; newer unknown-payment quotes disagree with the selected payment quote. Recommendation range includes the conflict, not a verified card price.")
+    winner = with_place_metadata(winner, records)
+    quotes = [r for r in eligible if purchase_conditions(r) == purchase_conditions(winner)]
+    mark_comparable(evidence, records, winner)
+    reason = (
+        "Valid same-day payment-specific quotes first; otherwise latest usable evidence. Timestamp cohort and user preference break ties."
+        if newest
+        else "Source time unknown; payment specificity then user preference breaks ties."
+    )
+    if query.payment_type == "cash_or_credit" and query.credit_cashback_percent:
+        reason += " Eligible payment quotes compared after user-estimated card rewards."
+    if winner.payment_type == "unknown":
+        warnings.append(f"Payment basis is unknown for {key}; cash/credit price not verified.")
+    if len(quotes) < len(eligible):
+        warnings.append(
+            f"Different or unknown purchase conditions for {key}; see evidence, not treated as corroboration."
+        )
+    return Selection(winner, key, quotes, evidence, reason), excluded
+
+
+def anomaly_warnings(selected):
+    if len(selected) < 3:
+        return []
+    med_price = median(s.station.price_per_gallon for s in selected)
+    return [
+        f"Price anomaly detected at {s.key} (${s.station.price_per_gallon}): unusually low compared to local median ${med_price:.2f}. Verify pump price before fueling."
+        for s in selected
+        if s.station.price_per_gallon < med_price * Decimal("0.65") or (med_price - s.station.price_per_gallon) > Decimal("2.50")
+    ]
+
+
+def select_prices(stations: list[Station], query: Search, now: datetime):
     selected, excluded, warnings, unknown_hours = [], 0, [], 0
-    for key, records in groups.items():
+    for key, records in group_stations(stations, query, now).items():
         if key in query.excluded_stations or any(matches_brand(r, query.excluded_brands) for r in records):
             excluded += len(records)
             continue
-        eligible, evidence = [], []
-        # Anchor on the canonical record itself, never on whichever source arrived first:
-        # progressive search merges sources in completion order.
-        anchor = min(records, key=lambda r: (f"{r.source}:{r.id}" != key, r.source, r.id, r.payment_type, r.price_per_gallon))
-        # A mislocated crosswalk record is not evidence about this station's hours.
-        in_place = [r for r in records if distance_meters(anchor.location, r.location) <= 75]
-        closed = closed_reason(in_place, query) or top_tier_reason(in_place, query)
-        for record in records:
-            reason = closed or ineligible(record, query, now)
-            if distance_meters(anchor.location, record.location) > 75:
-                reason = "station_mapping_location_mismatch"
-            evidence.append(
-                PriceEvidence(
-                    source=record.source,
-                    provider_station_id=record.id,
-                    price_per_gallon=record.price_per_gallon,
-                    price_updated_at=record.price_updated_at,
-                    payment_type=record.payment_type,
-                    octane=record.octane,
-                    octane_inference=record.octane_inference,
-                    eligible=reason is None,
-                    exclusion_reason=reason,
-                )
-            )
-            if reason:
-                excluded += 1
-            else:
-                eligible.append(record)
-        if not eligible:
+        selection, dropped = select_station(key, records, query, now, warnings)
+        excluded += dropped
+        if selection is None:
             continue
-        if query.required_octane is not None and any(r.octane is None for r in eligible):
-            warnings.append(
-                "Octane eligibility uses a sourced regional estimate; confirm the pump label. "
-                "Station " + key + " is not pump-verified."
-            )
-        # Use known timestamps first. A user source preference breaks ties within 30 minutes
-        # of the newest quote, never outweighs an arbitrarily newer observation.
-        known = [r for r in eligible if r.payment_type != "unknown" and r.price_updated_at is not None and (now-r.price_updated_at).total_seconds() <= 86400]
-        # Select purchase conditions before timestamp cohorts: unknown never silently replaces a valid card quote.
-        candidates = known or eligible
-        dated = [r for r in candidates if r.price_updated_at is not None]
-        newest = max((r.price_updated_at for r in dated), default=None)
-        cohort = (
-            [r for r in dated if (newest - r.price_updated_at).total_seconds() <= 1800]
-            if newest
-            else candidates
-        )
-
-        def preference(record):
-            priority = (
-                query.preferred_sources.index(record.source)
-                if record.source in query.preferred_sources
-                else len(query.preferred_sources)
-            )
-            return (
-                record.payment_type == "unknown",
-                priority,
-                -(record.price_updated_at.timestamp() if record.price_updated_at else 0),
-                record.source,
-                record.id,
-            )
-
-        # All-payment searches compare net purchase prices, retaining raw payment provenance.
-        winner = (
-            min(cohort, key=lambda r: (r.payment_type == "unknown", net_purchase_price(r, query), preference(r)))
-            if query.payment_type == "cash_or_credit" else min(cohort, key=preference)
-        )
-        # New unknown reports are change evidence, not a verified replacement card price.
-        changed = [r for r in eligible if r.payment_type == "unknown" and r.price_updated_at is not None
-                   and winner.price_updated_at is not None
-                   and (r.price_updated_at-winner.price_updated_at).total_seconds() > 1800
-                   and abs(comparison_price(r)-comparison_price(winner)) > Decimal("0.05")]
-        if changed:
-            bounds = [comparison_price(winner), *[comparison_price(r) for r in changed]]
-            winner = winner.model_copy(update={"comparison_price_min": min(bounds), "comparison_price_max": max(bounds)})
-            warnings.append(f"Possible price change at {key}; newer unknown-payment quotes disagree with the selected payment quote. Recommendation range includes the conflict, not a verified card price.")
-        metadata = {}
-        peers = [r for r in records if distance_meters(winner.location, r.location) <= 75]
-        for peer in peers:
-            for field, value in peer.details.items():
-                if value is not None and value != []:
-                    metadata.setdefault(field, value)
-        metadata.update({k: v for k, v in winner.details.items() if v is not None and v != []})
-        rating_record = next((r for r in [winner, *peers] if r.rating is not None), winner)
-        winner = winner.model_copy(update={"details": metadata, "rating": rating_record.rating, "review_count": rating_record.review_count, "rating_source": rating_record.rating_source})
-        # Only compare quotes with exactly the selected purchase conditions. Unknown conditions
-        # are kept in evidence, but never counted as corroborating a cash/card or octane-specific quote.
-        quotes = [
-            r
-            for r in eligible
-            if (r.payment_type, r.octane, r.membership_required)
-            == (winner.payment_type, winner.octane, winner.membership_required)
-        ]
-        for item, record in zip(evidence, records, strict=True):
-            item.comparable = item.eligible and (
-                record.payment_type,
-                record.octane,
-                record.membership_required,
-            ) == (winner.payment_type, winner.octane, winner.membership_required)
-            if not item.comparable:
-                item.comparison_exclusion_reason = (
-                    item.exclusion_reason or "purchase_conditions_not_comparable"
-                )
-        reason = (
-            "Valid same-day payment-specific quotes first; otherwise latest usable evidence. Timestamp cohort and user preference break ties."
-            if newest
-            else "Source time unknown; payment specificity then user preference breaks ties."
-        )
-        if query.payment_type == "cash_or_credit" and query.credit_cashback_percent:
-            reason += " Eligible payment quotes compared after user-estimated card rewards."
-        if winner.payment_type == "unknown":
-            warnings.append(f"Payment basis is unknown for {key}; cash/credit price not verified.")
-        if len(quotes) < len(eligible):
-            warnings.append(
-                f"Different or unknown purchase conditions for {key}; see evidence, not treated as corroboration."
-            )
         if not any(r.open_now for r in records):
             unknown_hours += 1
-        selected.append(Selection(winner, key, quotes, evidence, reason))
+        selected.append(selection)
     if unknown_hours and query.opening_policy == "exclude_closed":
         warnings.append(
             f"Opening status is unknown for {unknown_hours} eligible stations; confirm hours before driving."
         )
-    if len(selected) >= 3:
-        all_prices = [s.station.price_per_gallon for s in selected]
-        med_price = median(all_prices)
-        for s in selected:
-            if s.station.price_per_gallon < med_price * Decimal("0.65") or (med_price - s.station.price_per_gallon) > Decimal("2.50"):
-                warnings.append(
-                    f"Price anomaly detected at {s.key} (${s.station.price_per_gallon}): unusually low compared to local median ${med_price:.2f}. Verify pump price before fueling."
-                )
+    warnings.extend(anomaly_warnings(selected))
     return selected, excluded, warnings
 
 
