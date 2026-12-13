@@ -127,138 +127,56 @@ class GasBuddyWebProvider:
         params = {k: v for k, v in gasbuddy_variables(query, fuel).items() if v is not None}
         params["method"] = "all" if query.payment_type == "cash_or_credit" else query.payment_type
         url = "https://www.gasbuddy.com/home?" + urlencode(params)
-        if self.snapshot_loader is not None:
-            state, listing = await self.snapshot_loader(query, url, fuel)
-        else:
-            # Serialize the page + CSRF request so concurrent searches cannot cross sessions.
-            async with self.lock:
-                try:
-                    headers = {"User-Agent": "GasWise/0.2 price comparison prototype"}
-                    home = await self.client.get(url, headers=headers)
-                    if not home.is_success:
-                        raise ProviderError("gasbuddy_web_access_rejected")
-                    marker = "window.__APOLLO_STATE__ = "
-                    offset = home.text.index(marker) + len(marker)
-                    state, _ = json.JSONDecoder().raw_decode(home.text[offset:])
-                    token = re.search(r'window\.gbcsrf\s*=\s*"([^"\n]+)"', home.text)
-                    if token is None:
-                        raise ProviderError("gasbuddy_web_schema_changed")
-                    response = await self.client.post(
-                        "https://www.gasbuddy.com/graphql",
-                        headers={
-                            **headers,
-                            "Referer": url,
-                            "Origin": "https://www.gasbuddy.com",
-                            "apollo-require-preflight": "true",
-                            "gbcsrf": token.group(1),
-                        },
-                        json={
-                            "operationName": "SearchPrices",
-                            "query": PRICE_QUERY,
-                            "variables": gasbuddy_variables(query, fuel),
-                        },
-                    )
-                    if not response.is_success:
-                        raise ProviderError("gasbuddy_web_access_rejected")
-                    data = response.json()
-                    if data.get("errors"):
-                        raise ProviderError("gasbuddy_web_query_rejected")
-                    listing = data["data"]["locationBySearchTerm"]["stations"]
-                except httpx.RequestError:
-                    raise ProviderError("gasbuddy_web_unavailable") from None
-                except (ValueError, KeyError, TypeError, AttributeError):
-                    raise ProviderError("gasbuddy_web_schema_changed") from None
+        load = self.snapshot_loader or self._load_http
+        state, listing = await load(query, url, fuel)
         fetched = datetime.now(UTC)
-        quotes = []
         try:
-            for item in listing["results"]:
-                metadata = state.get(f"Station:{item['id']}", {})
-                address = metadata.get("address", {})
-                if address.get("country") != "US" or metadata.get("priceUnit") != "dollars_per_gallon":
-                    continue
-                for report in item.get("prices", []):
-                    if report.get("fuelProduct") != product:
-                        continue
-                    # Explicit payment requests never substitute another payment basis.
-                    method = query.payment_type
-                    if method == "cash_or_credit":
-                        available = [
-                            (Decimal(str(report[m]["price"])), m)
-                            for m in ("cash", "credit")
-                            if report.get(m) and Decimal(str(report[m].get("price", 0))) > 0
-                        ]
-                        if not available:
-                            continue
-                        method = min(available)[1]
-                    methods = [method]
-                    if isinstance(query, GasBuddySearch) and query.include_payment_variants and query.payment_type == "cash_or_credit":
-                        methods = [m for m in ("cash", "credit") if report.get(m)]
-                    for method in methods:
-                        price = report.get(method)
-                        if not price or Decimal(str(price.get("price", 0))) <= 0:
-                            continue
-                        posted = datetime.fromisoformat(price["postedTime"]) if price.get("postedTime") else None
-                        age_limit = query.max_price_age_minutes if isinstance(query, GasBuddySearch) else None
-                        if age_limit is not None and (
-                            posted is None
-                            or posted.tzinfo is None
-                            or (fetched - posted).total_seconds() < 0
-                            or (fetched - posted).total_seconds() > age_limit * 60
-                        ):
-                            continue
-                        quotes.append(
-                            GasBuddyQuote(
-                                id=str(item["id"]),
-                                name=metadata["name"],
-                                membership_required=membership_for_name(metadata.get("name", "")),
-                                address=f"{address['line1']}, {address['locality']}, {address['region']} {address['postalCode']}",
-                                street=address["line1"],
-                                city=address["locality"],
-                                region=address["region"],
-                                postal_code=address["postalCode"],
-                                location=station_point(metadata),
-                                price_per_gallon=Decimal(str(price["price"])),
-                                fuel_type=query.fuel_type,
-                                payment_type=method,
-                                price_updated_at=posted,
-                                fetched_at=fetched,
-                                source_url=f"https://www.gasbuddy.com/station/{item['id']}",
-                                report_kind="datafeed"
-                                if (price.get("nickname") or "").lower() == "datafeed"
-                                else "community"
-                                if price.get("nickname")
-                                else "unknown",
-                            )
-                        )
+            quotes = parse_quotes(state, listing, product, query, fetched)
         except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError):
             raise ProviderError("gasbuddy_web_schema_changed") from None
-        radius, origin = getattr(query, "radius_meters", None), getattr(query, "origin", None)
-        if radius is not None and origin is not None:
-            # Far stations from later nearest-first pages must not crowd out max_results.
-            quotes = [q for q in quotes if q.location is None or distance_meters(origin, q.location) <= radius]
-        quotes.sort(key=lambda quote: (quote.price_per_gallon, quote.id))
-        station_ids = list(dict.fromkeys(quote.id for quote in quotes))
-        truncated = len(station_ids) > query.max_results
-        allowed_ids = set(station_ids[:query.max_results])
-        return GasBuddyPrices(
-            fetched_at=fetched,
-            page_requests=listing.get("_page_requests", 1),
-            transport=self.transport,
-            postal_code=query.postal_code,
-            search=getattr(query, "search", None) or query.postal_code,
-            prices=[quote for quote in quotes if quote.id in allowed_ids],
-            partial=bool((listing.get("cursor") or {}).get("next")) or truncated,
-            warnings=[
-                "Website protocol is undocumented and can change or reject access.",
-                "Premium does not verify numeric octane; source timestamps are not retrieval timestamps.",
-                "Prices sorted after filtering the complete fetched page; additional upstream pages may exist.",
-            ]
-            + (
-                ["ZIP search uses upstream ZIP coverage, not a nearby radius; use city search to include surrounding stations."]
-                if query.postal_code
-                else []
-            ),
-        )
+        return build_prices(quotes, listing, query, fetched, self.transport)
+
+    async def _load_http(self, query, url, fuel):
+        """(Apollo state, station listing) from the home page and its CSRF-protected GraphQL query."""
+        # Serialize the page + CSRF request so concurrent searches cannot cross sessions.
+        async with self.lock:
+            try:
+                headers = {"User-Agent": "GasWise/0.2 price comparison prototype"}
+                home = await self.client.get(url, headers=headers)
+                if not home.is_success:
+                    raise ProviderError("gasbuddy_web_access_rejected")
+                marker = "window.__APOLLO_STATE__ = "
+                offset = home.text.index(marker) + len(marker)
+                state, _ = json.JSONDecoder().raw_decode(home.text[offset:])
+                token = re.search(r'window\.gbcsrf\s*=\s*"([^"\n]+)"', home.text)
+                if token is None:
+                    raise ProviderError("gasbuddy_web_schema_changed")
+                response = await self.client.post(
+                    "https://www.gasbuddy.com/graphql",
+                    headers={
+                        **headers,
+                        "Referer": url,
+                        "Origin": "https://www.gasbuddy.com",
+                        "apollo-require-preflight": "true",
+                        "gbcsrf": token.group(1),
+                    },
+                    json={
+                        "operationName": "SearchPrices",
+                        "query": PRICE_QUERY,
+                        "variables": gasbuddy_variables(query, fuel),
+                    },
+                )
+                if not response.is_success:
+                    raise ProviderError("gasbuddy_web_access_rejected")
+                data = response.json()
+                if data.get("errors"):
+                    raise ProviderError("gasbuddy_web_query_rejected")
+                listing = data["data"]["locationBySearchTerm"]["stations"]
+            except httpx.RequestError:
+                raise ProviderError("gasbuddy_web_unavailable") from None
+            except (ValueError, KeyError, TypeError, AttributeError):
+                raise ProviderError("gasbuddy_web_schema_changed") from None
+        return state, listing
 
     async def stations(self, query: Search) -> list[Station]:
         if self.locator is None:
@@ -289,3 +207,112 @@ class GasBuddyWebProvider:
 
         stations = await asyncio.gather(*(locate(q) for q in prices.prices))
         return [station for station in stations if station is not None]
+
+
+def payment_methods(report, query):
+    """Payment bases to report. Explicit requests never substitute another basis."""
+    method = query.payment_type
+    if method == "cash_or_credit":
+        available = [
+            (Decimal(str(report[m]["price"])), m)
+            for m in ("cash", "credit")
+            if report.get(m) and Decimal(str(report[m].get("price", 0))) > 0
+        ]
+        if not available:
+            return []
+        method = min(available)[1]
+    if isinstance(query, GasBuddySearch) and query.include_payment_variants and query.payment_type == "cash_or_credit":
+        return [m for m in ("cash", "credit") if report.get(m)]
+    return [method]
+
+
+def too_old(posted, query, fetched):
+    age_limit = query.max_price_age_minutes if isinstance(query, GasBuddySearch) else None
+    if age_limit is None:
+        return False
+    return (
+        posted is None
+        or posted.tzinfo is None
+        or (fetched - posted).total_seconds() < 0
+        or (fetched - posted).total_seconds() > age_limit * 60
+    )
+
+
+def report_kind(price):
+    nickname = price.get("nickname")
+    if (nickname or "").lower() == "datafeed":
+        return "datafeed"
+    return "community" if nickname else "unknown"
+
+
+def parse_quotes(state, listing, product, query, fetched):
+    """Quotes for one fuel product from GasBuddy's Apollo state and listing; raises on schema drift."""
+    quotes = []
+    for item in listing["results"]:
+        metadata = state.get(f"Station:{item['id']}", {})
+        address = metadata.get("address", {})
+        if address.get("country") != "US" or metadata.get("priceUnit") != "dollars_per_gallon":
+            continue
+        for report in item.get("prices", []):
+            if report.get("fuelProduct") != product:
+                continue
+            for method in payment_methods(report, query):
+                price = report.get(method)
+                if not price or Decimal(str(price.get("price", 0))) <= 0:
+                    continue
+                posted = datetime.fromisoformat(price["postedTime"]) if price.get("postedTime") else None
+                if too_old(posted, query, fetched):
+                    continue
+                quotes.append(
+                    GasBuddyQuote(
+                        id=str(item["id"]),
+                        name=metadata["name"],
+                        membership_required=membership_for_name(metadata.get("name", "")),
+                        address=f"{address['line1']}, {address['locality']}, {address['region']} {address['postalCode']}",
+                        street=address["line1"],
+                        city=address["locality"],
+                        region=address["region"],
+                        postal_code=address["postalCode"],
+                        location=station_point(metadata),
+                        price_per_gallon=Decimal(str(price["price"])),
+                        fuel_type=query.fuel_type,
+                        payment_type=method,
+                        price_updated_at=posted,
+                        fetched_at=fetched,
+                        source_url=f"https://www.gasbuddy.com/station/{item['id']}",
+                        report_kind=report_kind(price),
+                    )
+                )
+    return quotes
+
+
+WEB_WARNINGS = [
+    "Website protocol is undocumented and can change or reject access.",
+    "Premium does not verify numeric octane; source timestamps are not retrieval timestamps.",
+    "Prices sorted after filtering the complete fetched page; additional upstream pages may exist.",
+]
+ZIP_WARNING = (
+    "ZIP search uses upstream ZIP coverage, not a nearby radius; use city search to include surrounding stations."
+)
+
+
+def build_prices(quotes, listing, query, fetched, transport):
+    """Radius filter, cheapest-first order and the max_results station cap."""
+    radius, origin = getattr(query, "radius_meters", None), getattr(query, "origin", None)
+    if radius is not None and origin is not None:
+        # Far stations from later nearest-first pages must not crowd out max_results.
+        quotes = [q for q in quotes if q.location is None or distance_meters(origin, q.location) <= radius]
+    quotes.sort(key=lambda quote: (quote.price_per_gallon, quote.id))
+    station_ids = list(dict.fromkeys(quote.id for quote in quotes))
+    truncated = len(station_ids) > query.max_results
+    allowed_ids = set(station_ids[:query.max_results])
+    return GasBuddyPrices(
+        fetched_at=fetched,
+        page_requests=listing.get("_page_requests", 1),
+        transport=transport,
+        postal_code=query.postal_code,
+        search=getattr(query, "search", None) or query.postal_code,
+        prices=[quote for quote in quotes if quote.id in allowed_ids],
+        partial=bool((listing.get("cursor") or {}).get("next")) or truncated,
+        warnings=WEB_WARNINGS + ([ZIP_WARNING] if query.postal_code else []),
+    )
