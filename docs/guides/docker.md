@@ -25,6 +25,17 @@ Images are `ghcr.io/wayneclub/gaswise-backend:latest` and `ghcr.io/wayneclub/gas
 
 Every push to `main` runs backend/frontend/gateway regression tests, builds both containers, and smoke-tests the frontend → authenticated gateway → backend demo flow. Only after these pass does it publish Linux AMD64 and ARM64 images to GHCR. Images receive `latest` and `sha-<commit>` tags; `v*` Git tags also produce a version tag. Pull requests validate but do not publish. Manual runs are available under GitHub Actions. Actions use immutable commit references. Publishing uses the workflow's short-lived GitHub token, not a saved registry password.
 
+## Before pushing main
+
+A push to `main` deploys to production, so run the CI test job locally first:
+
+```sh
+git config core.hooksPath .githooks   # once per clone: pushes to main then run preflight
+npm run preflight                     # or run it by hand; PREFLIGHT_DOCKER=1 adds the container smoke test
+```
+
+`scripts/tooling/preflight.sh` runs every check from the workflow's test job on a clean `git archive` of the commit. A check can't pass because of an untracked local file such as backend/.env and then fail in CI. The `.githooks/pre-push` hook runs it for pushes to `main`. `GASWISE_SKIP_PREFLIGHT=1` skips it once.
+
 ## Live providers
 
 Images include the live adapters but never include `.env`, user sessions, cookies, keys, or local research output. Configure live providers at runtime using the backend settings in `backend/.env.example` and the provider setup documents. For an existing local setup, add a private Compose override (ignored by Git), for example:

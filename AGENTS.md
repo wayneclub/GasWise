@@ -18,6 +18,7 @@ Single source of truth for all AI agents (Antigravity, Claude Code, Codex, Curso
 
 ## Quick Verification Commands (Read-Only)
 
+- Before pushing `main` (deploys to production): `npm run preflight` — the CI test job on a clean copy of the commit
 - Docs: `npm run docs:check`
 - Backend: `cd backend && uv run pytest -q && uv run ruff check gaswise tests ../scripts`
 - Frontend: `cd frontend && npm run check:architecture && npm run typecheck && npm run lint && npm test && npm run test:gateway`

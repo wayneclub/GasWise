@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Pushing main deploys to production; run the CI test job locally first.
+# Skip once with: GASWISE_SKIP_PREFLIGHT=1 git push
+set -euo pipefail
+[ "${GASWISE_SKIP_PREFLIGHT:-0}" = 1 ] && exit 0
+zero=0000000000000000000000000000000000000000
+while read -r local_ref local_sha remote_ref _; do
+  if [ "$remote_ref" = refs/heads/main ] && [ "$local_sha" != "$zero" ]; then
+    echo "pre-push: main deploys to production; running preflight on ${local_sha:0:12}..." >&2
+    "$(git rev-parse --show-toplevel)/scripts/tooling/preflight.sh" "$local_sha"
+  fi
+done

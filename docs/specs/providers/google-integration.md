@@ -4,7 +4,7 @@
 
 `POST /v1/sources/google/prices` uses Nearby Search (New) only. It works alongside
 GasBuddy in `prices_only` mode; it does not call Routes, Text Search or Place Details.
-Set `GASWISE_GOOGLE_API_KEY` in `backend/.env` and keep `GASWISE_API_TOKEN` configured.
+Set `GASWISE_GOOGLE_API_KEY` in backend/.env (copied from `backend/.env.example`) and keep `GASWISE_API_TOKEN` configured.
 Restart the backend after configuration changes. Never send the Google key to clients.
 
 Enable **Places API (New)** and billing in Google Cloud. Restrict the server key to

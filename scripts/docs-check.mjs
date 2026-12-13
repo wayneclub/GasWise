@@ -255,12 +255,13 @@ for (const file of docFiles) {
 
         const normalized = token.replace(/^\.\//, '').replace(/\/$/, '')
         if (!normalized) continue
-        const diskExists = existsSync(resolve(ROOT, normalized))
-        if (!CODE_PATH_PREFIXES.test(normalized) && !gitFiles.has(normalized) && !gitDirs.has(normalized) && !diskExists) {
+        // Trust git only: an untracked local file (e.g. backend/.env) must not pass here and fail in CI.
+        const tracked = gitFiles.has(normalized) || gitDirs.has(normalized)
+        if (!CODE_PATH_PREFIXES.test(normalized) && !tracked) {
           // Only enforce relative paths that look like repo paths, not bare module fragments like domain/pricing/
           continue
         }
-        if (!gitFiles.has(normalized) && !gitDirs.has(normalized) && !diskExists) {
+        if (!tracked) {
           errors.push(`${relRoot(file)}:${lineNo}: backticked path "${token}" not found in git ls-files`)
         }
       }

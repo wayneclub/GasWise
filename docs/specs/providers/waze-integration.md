@@ -10,7 +10,7 @@ bootstrap credential. App, ADB, browser, proxy and Google login are not required
 for HTTP UID renewal while this Waze account/password remains accepted. Web
 Google sign-in exchange remains unverified and is not used by this flow.
 
-Set `GASWISE_WAZE_ENABLED=true` in `backend/.env`, use `prices_only` or `google`
+Set `GASWISE_WAZE_ENABLED=true` in backend/.env (copied from `backend/.env.example`), use `prices_only` or `google`
 mode and keep `GASWISE_API_TOKEN` configured. The current workspace's private
 configuration now enables Waze. Restart a running API process to load it.
 
