@@ -1,11 +1,12 @@
 import asyncio
-import pytest
 from time import monotonic
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
-from gaswise.contracts.common import Point, Route, SourceStatus, Station
-from gaswise.contracts.smart import SmartResult, SmartSearch, SmartSnapshot
-from gaswise.domain.ports import PriceSnapshot, ProgressiveSearchCapacityExceeded
+import pytest
+
+from gaswise.contracts.common import Point
+from gaswise.contracts.smart import SmartSearch
+from gaswise.domain.ports import ProgressiveSearchCapacityExceeded
 from gaswise.services.pricing.progressive import ProgressiveSearchManager
 
 

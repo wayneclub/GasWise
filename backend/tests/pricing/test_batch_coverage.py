@@ -22,8 +22,9 @@ def test_legacy_plan_is_exact_rollback_and_reports_geographic_gaps():
 
 
 def test_run_metrics_accepts_gasbuddy_quotes_without_canonical_id():
-    from datetime import datetime, UTC
+    from datetime import UTC, datetime
     from decimal import Decimal
+
     from gaswise.contracts.common import Point
     from gaswise.contracts.sources import GasBuddyQuote
     from gaswise.domain.pricing.batch_coverage import run_metrics

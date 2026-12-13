@@ -1,5 +1,4 @@
-import pytest
-from gaswise.domain.ports import ProviderError, ProviderUnavailableError
+from gaswise.domain.ports import ProviderError
 from gaswise.services.pricing.circuit_breaker import (
     CircuitBreaker,
     CircuitBreakerRegistry,

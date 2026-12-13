@@ -1,5 +1,6 @@
-import pytest
 from datetime import UTC, datetime, timedelta
+
+import pytest
 
 from gaswise.contracts.common import Point
 from gaswise.contracts.search import Search
