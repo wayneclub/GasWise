@@ -88,7 +88,7 @@ class DemandQueryRefresh:
             query = QUERY_MODELS[source].model_validate_json(query_payload(source, job["raw_key"]))
 
             async def load():
-                slot = self.service.background_gasbuddy_slot if source == "gasbuddy" else self.service.source_slots[source]
+                slot = self.service.gate.background_gasbuddy_slot if source == "gasbuddy" else self.service.gate.source_slots[source]
                 async with slot:
                     provider = self.provider(source)
                     if source == "waze" and job["raw_key"].startswith("waze:all-fuels-v1:"):

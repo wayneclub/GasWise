@@ -21,7 +21,7 @@ async def discover(service, request):
         origin=request.snapshot.query.origin, fuel_type=request.snapshot.query.fuel_type,
         radius_meters=50000, restrict_radius=False, max_results=5, search_text=request.text,
     )
-    data, _ = await service.cached(
+    data, _ = await service.gate.cached(
         "maps:" + query.model_dump_json(), lambda: service.maps_web.prices(query), seconds=300,
     )
     return data
@@ -93,11 +93,11 @@ async def add_station(service, request):
         def point(p):
             return (p.lat, p.lng) if p else None
         async def fetch_route():
-            async with service.route_slots:
+            async with service.gate.route_slots:
                 return await router.route(snapshot.query.origin, destination, candidate.location)
 
         try:
-            route, hit = await service.cached(
+            route, hit = await service.gate.cached(
                 "route:" + json.dumps([point(snapshot.query.origin), point(destination), point(candidate.location)]),
                 fetch_route, seconds=300,
             )

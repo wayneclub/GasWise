@@ -66,7 +66,7 @@ async def discover_maps(service, search, query):
     primary = shared_viewport(search.origin, limit)
     plan_key = 'discovery-plan:' + hashlib.sha256(repr((primary[0].lat, primary[0].lng, primary[1],
                                                        query.discovery_tiles, query.maps_detail_limit)).encode()).hexdigest()
-    saved_plan = service.cache.get(plan_key)
+    saved_plan = service.gate.cache.get(plan_key)
     plan, cursor = [], 1
     batch = [(Point(lat=saved_plan[0][0],lng=saved_plan[0][1]),saved_plan[0][2])] if saved_plan else [primary]
     while batch:
@@ -77,7 +77,7 @@ async def discover_maps(service, search, query):
             for index, (point, radius) in enumerate(batch)
         ]
         results = await asyncio.gather(*(
-            service.cached("maps:" + tile.model_dump_json(), lambda tile=tile: service.maps_web.prices(tile),
+            service.gate.cached("maps:" + tile.model_dump_json(), lambda tile=tile: service.maps_web.prices(tile),
                            seconds=MAPS_CACHE_SECONDS, refresh=query.force_refresh)
             for tile in tiles
         ), return_exceptions=True)
@@ -127,7 +127,7 @@ async def discover_maps(service, search, query):
                'maps_duplicate_returns': returned - len(seen)}
     successes = [item for item in outcomes if not isinstance(item, BaseException)]
     if successes and len(successes) == len(outcomes) and not saved_plan:
-        service.cache.put(plan_key,plan,MAPS_CACHE_SECONDS)
+        service.gate.cache.put(plan_key,plan,MAPS_CACHE_SECONDS)
     if successes:
         target = successes[-1][0]
         target.discovery_metrics = metrics
@@ -163,7 +163,7 @@ async def acquire(service, search, query, timings=None, sources=None):
                             include_payment_variants=True, max_results=100)
         requests["gasbuddy"] = timed(
             "discovery_gasbuddy",
-            service.cached("gasbuddy:" + gb.model_dump_json(), lambda: service.gasbuddy.prices(gb), refresh=query.force_refresh),
+            service.gate.cached("gasbuddy:" + gb.model_dump_json(), lambda: service.gasbuddy.prices(gb), refresh=query.force_refresh),
         )
     if service.maps_web is not None and (sources is None or "maps" in sources):
         requests["maps"] = timed("discovery_maps", discover_maps(service, search, query))
@@ -182,7 +182,7 @@ async def acquire(service, search, query, timings=None, sources=None):
 
             async def fetch(tile):
                 nonlocal returned, loads, hits
-                rows, hit = await service.cached(
+                rows, hit = await service.gate.cached(
                     "waze:all-fuels-v1:" + tile.model_dump_json(),
                     lambda: service.waze.stations(tile, all_fuels=True), refresh=query.force_refresh)
                 loads += int(not hit)

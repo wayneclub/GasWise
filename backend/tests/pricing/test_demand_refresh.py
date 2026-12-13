@@ -58,7 +58,7 @@ def service(cache, provider=None):
             assert isinstance(query, GooglePriceSearch)
             return []
     return SimpleNamespace(shared_cache=cache, gasbuddy=None, maps_web=None, waze=provider or Provider(),
-                           source_slots={"waze": asyncio.Semaphore(1)}, background_gasbuddy_slot=asyncio.Semaphore(1))
+                           gate=SimpleNamespace(source_slots={"waze": asyncio.Semaphore(1)}, background_gasbuddy_slot=asyncio.Semaphore(1)))
 
 
 def raw_key(index=0):

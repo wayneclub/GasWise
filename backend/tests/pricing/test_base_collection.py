@@ -55,7 +55,7 @@ class Provider:
 def setup():
     cache, provider = Cache(), Provider()
     service = SimpleNamespace(shared_cache=cache, gasbuddy=provider, maps_web=None, waze=None,
-                              background_gasbuddy_slot=asyncio.Semaphore(1), source_slots={})
+                              gate=SimpleNamespace(background_gasbuddy_slot=asyncio.Semaphore(1), source_slots={}))
     return BaseCollection(service, ["la", "irvine", "sd"]), cache, provider
 
 
@@ -185,7 +185,7 @@ async def test_transport_failure_retries_soon_when_another_exit_exists():
     for lanes, delay in ((2, 60), (1, 3600)):
         cache, provider = Cache(), Provider()
         service = SimpleNamespace(shared_cache=cache, gasbuddy=provider, maps_web=None, waze=None,
-                                  background_gasbuddy_slot=asyncio.Semaphore(1), source_slots={})
+                                  gate=SimpleNamespace(background_gasbuddy_slot=asyncio.Semaphore(1), source_slots={}))
         collector = BaseCollection(service, ["la", "irvine", "sd"], egress_lanes=lanes)
         await collector.initialize()
         async def unavailable(*args, **kwargs):
@@ -203,7 +203,7 @@ async def test_maps_blocked_redirect_retries_soon_when_another_exit_exists():
     for lanes, delay in ((2, 60), (1, 3600)):
         cache, provider = Cache(), Provider()
         service = SimpleNamespace(shared_cache=cache, gasbuddy=provider, maps_web=provider, waze=None,
-                                  background_gasbuddy_slot=asyncio.Semaphore(1), source_slots={"maps": asyncio.Semaphore(1)})
+                                  gate=SimpleNamespace(background_gasbuddy_slot=asyncio.Semaphore(1), source_slots={"maps": asyncio.Semaphore(1)}))
         collector = BaseCollection(service, ["la"], egress_lanes=lanes)
         await collector.initialize()
         async def blocked(*args, **kwargs):
@@ -344,7 +344,7 @@ async def test_slow_gasbuddy_does_not_block_maps_worker_and_shutdown_releases_at
             maps_entered.set()
             return SimpleNamespace(all_prices=[], stations=[])
     collector.service.maps_web = Maps()
-    collector.service.source_slots['maps'] = asyncio.Semaphore(1)
+    collector.service.gate.source_slots['maps'] = asyncio.Semaphore(1)
     collector = BaseCollection(collector.service, ['irvine'])
     await collector.initialize()
     task = asyncio.create_task(collector.run())

@@ -188,7 +188,7 @@ async def lookup_missing_addresses(service, c: Collection, raw, query, inventory
             search_text="gas station " + quote.address,
         )
         try:
-            located, hit = await service.cached(
+            located, hit = await service.gate.cached(
                 "maps:" + lookup.model_dump_json(),
                 lambda lookup=lookup: service.maps_web.prices(lookup),
                 seconds=90,

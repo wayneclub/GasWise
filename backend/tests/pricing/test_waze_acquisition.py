@@ -36,7 +36,7 @@ async def test_concurrent_and_later_grade_switches_share_one_waze_fetch():
     assert provider.calls == 1
     assert again['waze'][1]
     assert again['waze'][0][0].fetched_at == before
-    assert not service.inflight
+    assert not service.gate.inflight
     await service.close()
 
 

@@ -231,11 +231,11 @@ async def test_waiting_background_gasbuddy_does_not_occupy_foreground_source_slo
         return ["foreground-completed"]
 
     token = background_acquisition.set(True)
-    task = asyncio.create_task(service.cached("gasbuddy:background", background))
+    task = asyncio.create_task(service.gate.cached("gasbuddy:background", background))
     background_acquisition.reset(token)
     try:
         await asyncio.wait_for(started.wait(), 1)
-        assert await asyncio.wait_for(service.cached("gasbuddy:foreground", foreground), 1) == (["foreground-completed"], False)
+        assert await asyncio.wait_for(service.gate.cached("gasbuddy:foreground", foreground), 1) == (["foreground-completed"], False)
     finally:
         release.set()
         await task

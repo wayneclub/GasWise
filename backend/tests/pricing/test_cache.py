@@ -44,22 +44,22 @@ async def test_repeat_and_payment_changes_reuse_prices_and_routes_force_only_ref
     assert (maps.calls, gb.calls) == (counts[0] + 1, counts[1] + 1)
     assert router.routes == counts[2]
     await service.close()
-    assert not service.cache.entries
+    assert not service.gate.cache.entries
 
 
 async def test_cache_expiry_loads_new_prices_and_failures_have_a_short_cooldown():
     service = SmartService(b"test", "prices_only")
     now, calls = [0], []
-    service.cache.clock = service.failures.clock = lambda: now[0]
+    service.gate.cache.clock = service.gate.failures.clock = lambda: now[0]
 
     async def source():
         calls.append(1)
         return {"price": len(calls)}
 
-    assert await service.cached("public-source-query", source) == ({"price": 1}, False)
-    assert await service.cached("public-source-query", source) == ({"price": 1}, True)
+    assert await service.gate.cached("public-source-query", source) == ({"price": 1}, False)
+    assert await service.gate.cached("public-source-query", source) == ({"price": 1}, True)
     now[0] = 90
-    assert await service.cached("public-source-query", source) == ({"price": 2}, False)
+    assert await service.gate.cached("public-source-query", source) == ({"price": 2}, False)
 
     async def rejected():
         calls.append(1)
@@ -67,14 +67,14 @@ async def test_cache_expiry_loads_new_prices_and_failures_have_a_short_cooldown(
 
     for _ in range(2):
         with pytest.raises(ProviderError):
-            await service.cached("rejected-source", rejected)
+            await service.gate.cached("rejected-source", rejected)
     assert len(calls) == 3
     now[0] += 30
     with pytest.raises(ProviderError):
-        await service.cached("rejected-source", rejected)
+        await service.gate.cached("rejected-source", rejected)
     assert len(calls) == 4
     with pytest.raises(ProviderError):
-        await service.cached("rejected-source", rejected, refresh=True)
+        await service.gate.cached("rejected-source", rejected, refresh=True)
     assert len(calls) == 5
 
 
@@ -89,9 +89,9 @@ async def test_shared_cache_load_survives_one_cancelled_waiter():
         await release.wait()
         return [1]
 
-    first = asyncio.create_task(service.cached("public-query", source))
+    first = asyncio.create_task(service.gate.cached("public-query", source))
     await started.wait()
-    second = asyncio.create_task(service.cached("public-query", source))
+    second = asyncio.create_task(service.gate.cached("public-query", source))
     await asyncio.sleep(0)
     first.cancel()
     release.set()
@@ -106,7 +106,7 @@ async def test_cache_does_not_make_stale_quotes_eligible():
     query = SmartSearch(origin=Point(lat=34, lng=-118), calculate_routes=True, allow_unknown_payment=True, mpg="25")
     first = await service.search(query)
     # Hold the real source age intact while a newer collection/check happens.
-    for _, value in service.cache.entries.values():
+    for _, value in service.gate.cache.entries.values():
         if hasattr(value, "stations"):
             for station in value.stations:
                 station.price_updated_at = datetime.now(UTC) - timedelta(days=2)

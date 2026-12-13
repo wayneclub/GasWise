@@ -21,6 +21,7 @@ class Service:
     def __init__(self, located=None, error=None):
         self.located, self.error, self.lookups = located, error, []
         self.maps_web = SimpleNamespace(prices=self.prices)
+        self.gate = self
 
     async def prices(self, lookup):
         self.lookups.append(lookup.search_text)

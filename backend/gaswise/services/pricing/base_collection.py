@@ -169,7 +169,7 @@ class BaseCollection:
                 return False
 
             async def load():
-                slot = self.service.background_gasbuddy_slot if job.source == "gasbuddy" else self.service.source_slots[job.source]
+                slot = self.service.gate.background_gasbuddy_slot if job.source == "gasbuddy" else self.service.gate.source_slots[job.source]
                 async with slot:
                     if job.source == "waze":
                         return await job.provider.stations(job.query, all_fuels=True)

@@ -19,7 +19,7 @@ def setup():
         return await load(),False
     cache.get=get
     provider=SimpleNamespace(prices=AsyncMock(return_value=MapsWebPrices(stations=[],inventory=[],warnings=[])))
-    service=SimpleNamespace(shared_cache=cache,maps_web=provider,source_slots={'maps':asyncio.Semaphore(1)})
+    service=SimpleNamespace(shared_cache=cache,maps_web=provider,gate=SimpleNamespace(source_slots={'maps':asyncio.Semaphore(1)}))
     return InventoryPatrol(service),cache,provider
 
 

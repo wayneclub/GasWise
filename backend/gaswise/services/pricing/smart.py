@@ -1,8 +1,6 @@
 """Bounded cached acquisition and signed client-held snapshots; no persistent history."""
 
 import asyncio
-import copy
-import hashlib
 import json
 from datetime import UTC, datetime, timedelta
 from time import perf_counter
@@ -18,7 +16,6 @@ from gaswise.contracts.smart import (
 from gaswise.domain.ports import (
     PriceSnapshot,
     ProviderError,
-    ProviderUnavailableError,
     SmartRoutingNotConfiguredError,
     SnapshotNoRoutesError,
     VehicleCatalogNotConfiguredError,
@@ -31,17 +28,15 @@ from gaswise.domain.pricing.comparison import (
 from gaswise.domain.pricing.offline import build_offline_pack
 from gaswise.domain.pricing.payment import snapshot_history
 from gaswise.domain.pricing.route_estimates import estimate_route
-from gaswise.domain.pricing.shared_cache import background_acquisition
 from gaswise.domain.pricing.top_tier import tag_top_tier
 from gaswise.domain.vehicles.fuel_policy import check_vehicle_fuel, resolve_fuel_query
-from gaswise.services.pricing.cache import TTLCache
-from gaswise.services.pricing.circuit_breaker import CircuitBreakerRegistry
 from gaswise.services.pricing.discovery import acquire
 from gaswise.services.pricing.progressive import ProgressiveSearchManager
 from gaswise.services.pricing.regional import address_region, benchmarks, match_benchmark
 from gaswise.services.pricing.search import SearchService
 from gaswise.services.pricing.shared_cache import cache_observations
 from gaswise.services.pricing.signer import SnapshotSigner
+from gaswise.services.pricing.source_gate import SourceGate
 from gaswise.services.pricing.source_merge import Collection, merge_sources
 from gaswise.services.pricing.station_comparison import add_station, retain_comparisons, search_stations
 
@@ -95,33 +90,33 @@ class SmartService:
         self.vehicles = vehicles
         self.top_tier = top_tier
         self.aaa = aaa
-        self.shared_cache = shared_cache
-        self.hot_refresh = None
         self.base_collection = None
-        self.inflight = {}
-        self.waiters = {}
-        # Maps discovery runs one whole-area request and then waves of nearest
-        # unproven points. Measured production first searches spent ~4.5s in four
-        # sequential six-wide waves; the wave width and slot count must agree or
-        # the extra tiles simply queue. Per-source minute budgets still apply.
-        self.source_slots = {"gasbuddy": asyncio.Semaphore(1), "maps": asyncio.Semaphore(8), "waze": asyncio.Semaphore(2), "aaa": asyncio.Semaphore(1)}
-        self.background_gasbuddy_slot = asyncio.Semaphore(1)
-        # Each station route is two dependent website requests. A live 20-route
-        # search took ~5.3s at four slots; eight keeps the same bounded shortlist
-        # but halves the number of waves. Routes are cached for 300s.
-        self.route_slots = asyncio.Semaphore(8)
-        self.cache = TTLCache()
-        self.failures = TTLCache(capacity=64)
-        self.source_failures = TTLCache(capacity=16)
-        self.circuit_breakers = CircuitBreakerRegistry(failure_threshold=3, recovery_timeout=30.0)
+        self.gate = SourceGate(shared_cache)
         self.signer = SnapshotSigner(secret)
         self.progressive = ProgressiveSearchManager(self)
+
+    # The gate owns cache and refresh state; these read through so there is one source of truth.
+    @property
+    def shared_cache(self):
+        return self.gate.shared_cache
+
+    @shared_cache.setter
+    def shared_cache(self, value):
+        self.gate.shared_cache = value
+
+    @property
+    def hot_refresh(self):
+        return self.gate.hot_refresh
+
+    @hot_refresh.setter
+    def hot_refresh(self, value):
+        self.gate.hot_refresh = value
 
     def sign(self, snapshot):
         return self.signer.sign(snapshot)
 
     async def search(self, query):
-        return await self.coalesce("search:" + query.model_dump_json(), lambda: self.collect(query))
+        return await self.gate.coalesce("search:" + query.model_dump_json(), lambda: self.collect(query))
 
     async def start_progressive_search(self, query):
         return await self.progressive.start(query)
@@ -129,112 +124,9 @@ class SmartService:
     async def poll_progressive_search(self, job_id, after_revision=None):
         return await self.progressive.poll(job_id, after_revision=after_revision)
 
-    async def cached(self, key, operation, seconds=90, refresh=False):
-        source = key.split(":", 1)[0]
-        source_slot = self.source_slots.get(source)
-        if self.shared_cache is not None and source in {"gasbuddy", "maps", "waze"}:
-            # Forced refresh cannot bypass the cross-user freshness window or source budgets.
-            async def shared_operation():
-                slot = self.background_gasbuddy_slot if source == "gasbuddy" and background_acquisition.get() else source_slot
-                async with slot:
-                    return await operation()
-            if self.hot_refresh is not None:
-                await self.hot_refresh.observe(source, key, shared_operation)
-            return await self.shared_cache.get(source, key, shared_operation)
-        # Keys are digests: exact origin/query identity without plaintext coordinates.
-        key = "cache:" + hashlib.sha256(key.encode()).hexdigest()
-        if not refresh:
-            failure = self.failures.get(key)
-            if failure is not None:
-                error = ProviderError(failure)
-                error.cache_hit, error.upstream_http_requests = True, 0
-                raise error
-            value = self.cache.get(key)
-            if value is not None:
-                return value, True
-        shared = key in self.inflight
-
-        async def guarded_operation():
-            if not self.circuit_breakers.can_execute(source):
-                breaker = self.circuit_breakers.get(source)
-                error_msg = breaker.last_error or f"{source}_circuit_open"
-                error = ProviderUnavailableError(error_msg)
-                error.cache_hit = True
-                raise error
-            failure = self.source_failures.get(source)
-            if failure:
-                error = ProviderError(failure)
-                error.cache_hit = True
-                raise error
-            return await operation()
-
-        async def load():
-            try:
-                if source_slot is None:
-                    value = await guarded_operation()
-                else:
-                    async with source_slot:
-                        value = await guarded_operation()
-            except ProviderError as error:
-                self.circuit_breakers.record_failure(source, error)
-                if error.is_rate_limited:
-                    self.source_failures.put(source, str(error), 30)
-                self.failures.put(key, str(error), 30)
-                raise
-            self.circuit_breakers.record_success(source)
-            self.failures.entries.pop(key, None)
-            self.cache.put(key, value, seconds)
-            return value
-
-        try:
-            value = await self.coalesce(key, load)
-        except ProviderError as error:
-            owned = copy.copy(error)
-            owned.cache_hit = shared or getattr(error, "cache_hit", False)
-            if shared:
-                owned.upstream_http_requests = 0
-            raise owned from None
-        return copy.deepcopy(value), shared
-
-    async def coalesce(self, key, operation):
-        # Merge concurrent clicks; no retained completed-response cache.
-        task = self.inflight.get(key)
-        if task is None:
-            task = asyncio.create_task(operation())
-            self.inflight[key] = task
-
-            def cleanup(done):
-                if self.inflight.get(key) is done:
-                    self.inflight.pop(key, None)
-                if not done.cancelled():
-                    done.exception()
-
-            task.add_done_callback(cleanup)
-        self.waiters[key] = self.waiters.get(key, 0) + 1
-        try:
-            return await asyncio.shield(task)
-        finally:
-            self.waiters[key] -= 1
-            if self.waiters[key] == 0:
-                self.waiters.pop(key)
-                if not task.done():
-                    task.cancel()
-            if task.done() and self.inflight.get(key) is task:
-                self.inflight.pop(key, None)
-
     async def close(self):
         await self.progressive.close()
-        self.circuit_breakers.clear()
-        if self.shared_cache is not None:
-            await self.shared_cache.close()
-        tasks = list(self.inflight.values())
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        self.inflight.clear()
-        self.cache.clear()
-        self.failures.clear()
-        self.source_failures.clear()
+        await self.gate.close()
 
     async def collect(self, query, vehicle_override=None, sources=None):
         token = cache_observations.set({})
@@ -346,7 +238,7 @@ class SmartService:
         states = sorted({state for st in c.stations if (state := address_region(st.address)[1])})[:3]
         for state in states:
             try:
-                data, hit = await self.cached("aaa:" + state, lambda state=state: self.aaa.averages(state), seconds=21600)
+                data, hit = await self.gate.cached("aaa:" + state, lambda state=state: self.aaa.averages(state), seconds=21600)
             except ProviderError as error:
                 c.count_error("aaa_averages", error)
                 snapshot.warnings.append("AAA regional average unavailable for " + state)
@@ -366,7 +258,7 @@ class SmartService:
 
         async def fetch_route(via=None):
             try:
-                route, hit = await self.cached(
+                route, hit = await self.gate.cached(
                     "route:" + json.dumps([point_key(search.origin), point_key(destination), point_key(via) if via else None]),
                     lambda: router.route(search.origin, destination, via), seconds=300,
                 )
@@ -416,7 +308,7 @@ class SmartService:
         pending = pending[:max(0, route_limit - len(snapshot.routes))]
 
         async def bounded_route(st):
-            async with self.route_slots:
+            async with self.gate.route_slots:
                 calls["routes"] += int(self.demo is None)
                 try:
                     return SnapshotRoute(via=st.location, route=await fetch_route(st.location))
@@ -437,7 +329,7 @@ class SmartService:
         return self.signer.verify(snapshot, signature)
 
     async def refresh_prices(self, request):
-        return await self.coalesce("refresh-prices:" + request.model_dump_json(), lambda: self._refresh_prices(request))
+        return await self.gate.coalesce("refresh-prices:" + request.model_dump_json(), lambda: self._refresh_prices(request))
 
     async def _refresh_prices(self, request):
         previous = request.snapshot
@@ -482,10 +374,10 @@ class SmartService:
         return await search_stations(self, request)
 
     async def add_station(self, request):
-        return await self.coalesce("add-station:" + request.model_dump_json(), lambda: add_station(self, request))
+        return await self.gate.coalesce("add-station:" + request.model_dump_json(), lambda: add_station(self, request))
 
     async def add_routes(self, request):
-        return await self.coalesce(
+        return await self.gate.coalesce(
             "routes:" + request.model_dump_json(), lambda: self.route_snapshot(request)
         )
 

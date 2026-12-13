@@ -32,7 +32,7 @@ class InventoryPatrol:
         try:
             query = MapsWebSearch.model_validate(json.loads(job['descriptor']) if isinstance(job['descriptor'],str) else job['descriptor'])
             async def load():
-                async with self.service.source_slots['maps']:
+                async with self.service.gate.source_slots['maps']:
                     return await self.service.maps_web.prices(query)
             async with asyncio.timeout(60):
                 await self.cache.get('maps','maps:'+query.model_dump_json(),load,wait_refresh=True)

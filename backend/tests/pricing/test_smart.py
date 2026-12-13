@@ -88,7 +88,7 @@ async def test_concurrent_clicks_coalesce_but_explicit_new_search_refreshes():
     assert provider.searches == 1
     await service.search(query)
     assert provider.searches == 2
-    assert not service.inflight
+    assert not service.gate.inflight
 
 
 async def test_routes_disabled_fails_before_discovery():
@@ -913,8 +913,8 @@ async def test_price_refresh_renews_routes_only_after_independent_route_expiry()
     first = await service.search(SmartSearch(origin=Point(lat=34,lng=-118),calculate_routes=True,route_limit=1))
     first.snapshot.routes_checked_at = datetime.now(UTC)-timedelta(minutes=16)
     # Expire only the independent route clock; the signed request itself is still valid.
-    for key in list(service.cache.entries):
-        service.cache.entries.pop(key)
+    for key in list(service.gate.cache.entries):
+        service.gate.cache.entries.pop(key)
     calls = provider.routes
     refreshed = await service.refresh_prices(SmartPriceRefresh(snapshot=first.snapshot,signature=service.sign(first.snapshot)))
     assert provider.routes > calls
