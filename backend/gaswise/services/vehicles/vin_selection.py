@@ -90,7 +90,8 @@ class VinSelector:
         vehicle = candidates[0]
         result.status = "resolved"
         result.mpg_status = "confirmed"
-        result.fuel_status = fuel_status(vehicle.fuel_recommendation.source)
+        if vehicle.fuel_recommendation:
+            result.fuel_status = fuel_status(vehicle.fuel_recommendation.source)
         result.vehicle = vehicle
         result.fuel_recommendation = vehicle.fuel_recommendation
         result.warnings.append(

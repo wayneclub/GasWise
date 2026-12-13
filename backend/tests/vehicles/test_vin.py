@@ -248,3 +248,23 @@ async def test_unknown_trim_does_not_broaden_to_unrelated_models():
     assert result.status == "no_match"
     assert result.fuel_recommendation is None
     assert result.mpg_status == "unknown"
+
+
+async def test_unique_match_without_fuel_rule_resolves_with_unknown_fuel():
+    class NoRuleCatalog:
+        def __init__(self, inner):
+            self.inner = inner
+
+        async def menu(self, *args, **kwargs):
+            return await self.inner.menu(*args, **kwargs)
+
+        async def vehicle(self, vehicle_id):
+            vehicle = await self.inner.vehicle(vehicle_id)
+            return vehicle.model_copy(update={"fuel_recommendation": None})
+
+    async with decoder() as client, httpx.AsyncClient(transport=httpx.MockTransport(catalog)) as epa:
+        selector = VinSelector(VinProvider(client), NoRuleCatalog(VehicleProvider(epa)))
+        result = await selector.resolve(VinRequest(vin=VIN))
+    assert result.status == "resolved"
+    assert result.fuel_status == "unknown"
+    assert result.fuel_recommendation is None
