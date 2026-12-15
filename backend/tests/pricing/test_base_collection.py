@@ -357,3 +357,19 @@ async def test_slow_gasbuddy_does_not_block_maps_worker_and_shutdown_releases_at
             await task
     assert any(args[3] == 'service_shutdown' for args in cache.saved)
     assert not background_acquisition.get()
+
+
+async def test_collection_metrics_include_fetch_without_provider_inputs(monkeypatch):
+    import json
+
+    from gaswise.infrastructure.observability import logger
+
+    events = []
+    monkeypatch.setattr(logger, "info", lambda line: events.append(json.loads(line)))
+    collector, cache, provider = setup()
+    await collector.initialize()
+    assert await collector.step()
+    [event] = events
+    assert event["kind"] == "base_collection"
+    assert event["job_id"] and event["stages_ms"]["fetch"] >= 0
+    assert "raw_key" not in str(event)

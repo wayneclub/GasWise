@@ -1,6 +1,9 @@
 """Cold-load/optional offline check against a local production build with a demo/fixture backend.
 
 Run from backend/: uv run python ../scripts/diagnostics/frontend_network.py --url http://127.0.0.1:4173
+For a synthetic API with confirmed opening hours, run from backend/ with a disposable
+GASWISE_API_TOKEN shared by the local gateway and the following server:
+uv run uvicorn --app-dir ../scripts/diagnostics frontend_network:open_demo_app --factory
 Uses disposable Chrome state, synthetic location/preferences, and never logs tokens or response bodies.
 """
 import argparse
@@ -11,6 +14,21 @@ from time import monotonic
 from urllib.parse import urlsplit
 
 from playwright.async_api import async_playwright
+
+
+def open_demo_app():
+    """The UI requires confirmed opening hours before it recommends a station."""
+    from gaswise.app.settings import Settings
+    from gaswise.main import create_app
+    from gaswise.providers.pricing.demo import DemoProvider
+
+    class OpenDemo(DemoProvider):
+        async def stations(self, query):
+            return [row.model_copy(update={"open_now": True}) for row in await super().stations(query)]
+
+    settings = Settings(_env_file=None, mode="demo", database_url="", top_tier_refresh_enabled=False,
+                        parts_sources_enabled=False, vehicle_specifications_enabled=False)
+    return create_app(settings=settings, provider=OpenDemo())
 
 
 async def run(args):

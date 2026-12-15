@@ -15,6 +15,7 @@ from gaswise.domain.pricing.background_policy import optional_allowance
 from gaswise.domain.pricing.cache_policy import prune_quotes, public_quotes, quote_expiry
 from gaswise.domain.pricing.cache_port import CachedQuery
 from gaswise.domain.pricing.daily_ramp import reviewed_limit
+from gaswise.infrastructure.observability import MeasuredPool
 from gaswise.providers.storage.collection_events import CollectionEvents
 from gaswise.providers.storage.hotspot_coverage import HotspotCoverage
 from gaswise.providers.storage.inventory import StationInventory
@@ -113,7 +114,7 @@ class PostgresPricingCache(CollectionEvents, WarmQueries, HotspotCoverage, Stati
             if pool is not None:
                 await pool.close()
             raise RuntimeError("Shared pricing PostgreSQL startup failed; check private configuration") from None
-        return cls(pool)
+        return cls(MeasuredPool(pool))
 
     async def configure_base_jobs(self, jobs):
         async with self.pool.acquire() as connection, connection.transaction():

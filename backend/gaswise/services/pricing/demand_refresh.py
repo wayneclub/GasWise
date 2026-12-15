@@ -14,6 +14,7 @@ from gaswise.domain.pricing.acquisition_context import (
 )
 from gaswise.domain.pricing.background_policy import optional_allowance, warming_interval
 from gaswise.domain.pricing.collection_errors import safe_failure_code
+from gaswise.infrastructure.observability import current, job
 from gaswise.services.pricing.hot_refresh import SourcePace
 
 logger = logging.getLogger(__name__)
@@ -54,6 +55,7 @@ class DemandQueryRefresh:
         return {"gasbuddy": self.service.gasbuddy, "maps": self.service.maps_web,
                 "waze": self.service.waze}.get(source)
 
+    @job("demand_refresh")
     async def step(self, only_source=None):
         available = []
         now = self.clock()
@@ -110,6 +112,8 @@ class DemandQueryRefresh:
                     error, delay = "service_shutdown", 60
                     raise
                 except Exception as caught:
+                    if metrics := current.get():
+                        metrics.failed(caught)
                     if isinstance(caught, ProviderError) and any(str(caught).endswith(suffix) for suffix in (
                             "budget_exhausted", "budget_reserved", "refresh_pending")):
                         error, delay = "source_budget_deferred", 60

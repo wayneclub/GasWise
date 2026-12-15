@@ -18,6 +18,7 @@ from gaswise.domain.pricing.acquisition_context import (
 from gaswise.domain.pricing.cache_policy import prune_quotes
 from gaswise.domain.pricing.cache_port import PricingCacheStore
 from gaswise.domain.pricing.collection_errors import safe_failure_code
+from gaswise.infrastructure.observability import cache_event, current, job, measure, provider_call
 
 CODECS = {"gasbuddy": GasBuddyPrices, "maps": MapsWebPrices, "waze": TypeAdapter(list[Station])}
 logger = logging.getLogger(__name__)
@@ -76,13 +77,16 @@ class SharedPricingCache:
         key = hashlib.sha256(("pricing-v1:" + raw_key).encode()).hexdigest()
         record = await self._db("read", key)
         if record and record.fresh:
+            cache_event("hit")
             record_check(source, record.fetched_at, "fresh")
             return self.decode(source, record.payload), True
         if record and record.failure and (wait_refresh or not record.usable):
+            cache_event("hit")
             error = ProviderError(record.failure)
             error.cache_hit, error.upstream_http_requests = True, 0
             raise error
         if record and record.usable and not wait_refresh:
+            cache_event("stale")
             record_check(source, record.fetched_at, "stale")
             owner = uuid.uuid4().hex
             if not self.closed and await self._db("claim", key, source, owner):
@@ -90,6 +94,7 @@ class SharedPricingCache:
                 self.tasks.add(task)
                 task.add_done_callback(self.tasks.discard)
             return self.decode(source, record.payload, stale=True), True
+        cache_event("miss")
         owner = uuid.uuid4().hex
         if await self._db("claim", key, source, owner):
             return await self._load(source, key, owner, operation)
@@ -115,6 +120,7 @@ class SharedPricingCache:
             if record and record.fresh:
                 record_check(source, record.fetched_at, "fresh")
                 return self.decode(source, record.payload), True
+            provider_call()
             operation_task = asyncio.create_task(operation())
             lease_errors = []
             heartbeat = asyncio.create_task(self._keep_lease(key, owner, operation_task, lease_errors))
@@ -154,13 +160,16 @@ class SharedPricingCache:
                 operation_task.cancel()
                 return
 
+    @job("refresh")
     async def _background(self, source, key, owner, operation):
         # Tasks inherit the foreground caller's context. Revalidation is optional
         # background work and must not consume foreground or reserved allowance.
         with acquisition(background=True, mandatory=False, purpose="revalidation"):
             try:
                 await self._load(source, key, owner, operation)
-            except Exception:
+            except Exception as exc:
+                if metrics := current.get():
+                    metrics.failed(exc)
                 # Log no URLs, DSNs, cookies, payloads or caller coordinates.
                 logger.warning("Shared public pricing refresh deferred for %s", source)
 
@@ -176,7 +185,8 @@ class SharedPricingCache:
     async def maintain(self):
         while not self.closed:
             try:
-                await self._db("cleanup")
+                with measure("maintenance"):
+                    await self._db("cleanup")
             except ProviderError:
                 logger.warning("Shared pricing cleanup unavailable")
             await asyncio.sleep(3600)

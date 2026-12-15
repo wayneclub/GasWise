@@ -188,7 +188,7 @@ Standard gate per package: `npm run preflight` and `npm run docs:check`; plus th
 | ID | Package | Depends on | Status |
 | --- | --- | --- | --- |
 | V2-00 | Audit and deterministic baseline | — | done |
-| V2-00b | Observability baseline and infrastructure benchmark | 00 | todo |
+| V2-00b | Observability baseline and infrastructure benchmark | 00 | done |
 | V2-01 | Module skeleton, public-surface layout and dependency tests | 00 | done |
 | V2-02 | Typed repositories, unit of work, migration runner | 01 | todo |
 | V2-03 | Stations and pricing pipeline (`quotes` read path behind flag, aliases) | 02, 00b | todo |
@@ -254,7 +254,7 @@ Any agent (Claude, Codex, Cursor, Antigravity) MAY resume from this file and its
 ## Handover
 
 - Branch: `main`. Base commit: `5015bfa`. Latest V2 commit: see `git log -- docs/proposals/architecture-v2`.
-- Current state: **V2-00 and V2-01 complete**. The eight module surfaces are empty. The dependency checks require no legacy exceptions. Runtime behavior is unchanged.
+- Current state: **V2-00, V2-00b and V2-01 complete**. The eight module surfaces are empty. The dependency checks require no legacy exceptions.
 - V2-00 results:
   - Goldens: `backend/tests/golden/` (16 tests). Regenerate only for an intended change: `GASWISE_UPDATE_GOLDEN=1 uv run pytest tests/golden`. Smart goldens mask timestamps; domain goldens use a fixed clock. No fixture reaches decision `robust`.
   - Baseline: `cd backend && uv run python ../scripts/diagnostics/architecture_baseline.py --runs 50`.
@@ -269,4 +269,7 @@ Any agent (Claude, Codex, Cursor, Antigravity) MAY resume from this file and its
 - Revision 2 audits (read-only, folded into the specs): data/transactions, runtime/privacy/CI, frontend state.
 - Known issues: `ruff check ../scripts` has 35 pre-existing errors; CI lints only `gaswise tests`; AGENTS.md command drifts from CI. Out of V2 scope.
 - Open decisions needing the owner: D1 (history retention), D5 (multi-instance API). Others have defaults.
-- Next action: V2-00b observability and infrastructure baseline. Review pending edits in runtime.md before implementation. V2-02 can proceed independently after reviewing data.md.
+- V2-00b baseline (before repository split). Run `uv run python ../scripts/diagnostics/infrastructure_baseline.py` from backend with `GASWISE_BENCHMARK_DSN` set to loopback compose PostgreSQL with CREATEDB. PG 16.14, 20 batches per scenario, 20 ms synthetic provider delay, 10 km, three stations, concurrency four. Service timings exclude HTTP.
+- P95 ms: cold 86.25 (four loads), partial 57.94, stale 21.36, warm 17.71 (zero loads, 11 SQL calls, SQL 11.39 ms, checkout 0.09 ms, 543 tuples per batch). Warm during Maps collection 20.56 (+16.1%, above §5.2 target). Same-area batch 75.08, different areas 185.76. Timeout/refusal 71.46/73.80 with two surviving records. Rerank 200 candidates 39.41 with zero SQL or provider calls.
+- Local Chrome, production build, open demo fixture, `frontend_network.py --offline`: slow 3G ready 5.92 s (262,600 B), offline reload 0.90 s, no cached API responses. Production host audit remains owner-run.
+- Next action: V2-02 typed repositories and migration runner.

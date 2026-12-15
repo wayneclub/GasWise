@@ -8,6 +8,7 @@ from decimal import Decimal
 
 from gaswise.domain.ports import PushDeliveryError, PushEndpointGone
 from gaswise.domain.pricing.alerts import AlertSignal, SmartAlertPolicy, purchase_condition_key
+from gaswise.infrastructure.observability import current, job
 
 
 class AlertAuthorizationError(Exception):
@@ -73,6 +74,7 @@ class SmartAlerts:
             raise AlertAuthorizationError
         return result
 
+    @job("alerts")
     async def evaluate_step(self):
         owner = secrets.token_hex(16)
         candidate = await self.store.claim_alert_candidate(owner)
@@ -143,6 +145,7 @@ class SmartAlerts:
         return {"title": title, "body": body, "url": "/?smart-alert=opportunity",
                 "tag": f'gaswise-watch-{candidate["watch_id"]}'}
 
+    @job("alerts")
     async def step(self):
         notice = await self.store.claim_alert_notice(secrets.token_hex(16))
         if notice is None:
@@ -154,9 +157,13 @@ class SmartAlerts:
                 import json
                 payload = json.loads(payload)
             await self.sender.send(subscription, dict(payload))
-        except PushEndpointGone:
+        except PushEndpointGone as exc:
+            if metrics := current.get():
+                metrics.failed(exc)
             await self.store.finish_alert_notice(notice["id"], notice["lease_owner"], permanent=True)
-        except (PushDeliveryError, ValueError, KeyError):
+        except (PushDeliveryError, ValueError, KeyError) as exc:
+            if metrics := current.get():
+                metrics.failed(exc)
             await self.store.finish_alert_notice(notice["id"], notice["lease_owner"], retry=True)
         else:
             await self.store.finish_alert_notice(notice["id"], notice["lease_owner"])

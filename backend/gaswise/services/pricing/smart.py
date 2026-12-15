@@ -30,6 +30,7 @@ from gaswise.domain.pricing.payment import snapshot_history
 from gaswise.domain.pricing.route_estimates import estimate_route
 from gaswise.domain.pricing.top_tier import tag_top_tier
 from gaswise.domain.vehicles.fuel_policy import check_vehicle_fuel, resolve_fuel_query
+from gaswise.infrastructure.observability import current
 from gaswise.services.pricing.discovery import acquire
 from gaswise.services.pricing.progressive import ProgressiveSearchManager
 from gaswise.services.pricing.regional import address_region, benchmarks, match_benchmark
@@ -206,6 +207,8 @@ class SmartService:
             **stage_timings,
             "total": round((perf_counter() - started) * 1000, 1),
         }
+        if metrics := current.get():
+            metrics.stages.update(timings_ms)
         return SmartResult(snapshot=snapshot, signature=signature, ranking=ranking, cache_hits=calls.pop("_cache_hits", 0), upstream_calls=calls, timings_ms=timings_ms)
 
     async def _vehicle(self, vehicle_id):

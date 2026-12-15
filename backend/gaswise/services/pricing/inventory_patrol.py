@@ -9,6 +9,7 @@ from gaswise.domain.pricing.acquisition_context import (
     acquisition,
 )
 from gaswise.domain.pricing.background_policy import optional_allowance
+from gaswise.infrastructure.observability import job
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,7 @@ class InventoryPatrol:
     def __init__(self, service, daily_limit=100):
         self.service, self.cache, self.daily_limit = service, service.shared_cache, daily_limit
 
+    @job("inventory_patrol")
     async def step(self):
         state = await self.cache.budget_state('maps')
         usage = state.get('background_usage', {})

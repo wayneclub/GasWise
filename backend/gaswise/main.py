@@ -1,5 +1,6 @@
 """FastAPI entry point; provider construction lives in the composition root."""
 
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -23,6 +24,7 @@ from gaswise.api.operations import OperationRunner
 from gaswise.app.bootstrap import build_services
 from gaswise.app.runtime import ProviderOverrides
 from gaswise.app.settings import Settings
+from gaswise.infrastructure.observability import RequestMetrics, sample_lag
 
 
 def create_app(
@@ -41,7 +43,12 @@ def create_app(
     async def lifespan(app):
         async with service_factory(settings, overrides) as services:
             app.state.services = services
-            yield
+            sampler = asyncio.create_task(sample_lag())
+            try:
+                yield
+            finally:
+                sampler.cancel()
+                await asyncio.gather(sampler, return_exceptions=True)
 
     app = FastAPI(
         title="GasWise API",
@@ -89,6 +96,7 @@ def create_app(
             response.headers["Cache-Control"] = "no-store"
         return response
 
+    app.add_middleware(RequestMetrics)
     return app
 
 

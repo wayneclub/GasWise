@@ -7,6 +7,7 @@ import hashlib
 
 from gaswise.domain.ports import ProviderError, ProviderUnavailableError
 from gaswise.domain.pricing.acquisition_context import background_acquisition
+from gaswise.infrastructure.observability import cache_event, provider_call
 from gaswise.services.pricing.cache import TTLCache
 from gaswise.services.pricing.circuit_breaker import CircuitBreakerRegistry
 
@@ -57,8 +58,10 @@ class SourceGate:
                 raise error
             value = self.cache.get(key)
             if value is not None:
+                cache_event("hit")
                 return value, True
         shared = key in self.inflight
+        cache_event("hit" if shared else "miss")
 
         async def guarded_operation():
             if not self.circuit_breakers.can_execute(source):
@@ -72,6 +75,7 @@ class SourceGate:
                 error = ProviderError(failure)
                 error.cache_hit = True
                 raise error
+            provider_call()
             return await operation()
 
         async def load():

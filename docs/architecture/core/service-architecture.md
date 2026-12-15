@@ -10,7 +10,7 @@ backend/
 │   ├── main.py
 │   ├── modules/                # Empty V2 public surfaces (types, queries, commands)
 │   ├── workflows/              # Reserved for cross-module orchestration
-│   ├── infrastructure/         # Reserved for technical services
+│   ├── infrastructure/         # Request/job metrics and PostgreSQL timing
 │   ├── shared/                 # Reserved for shared primitives
 │   ├── app/                    # Settings, dependency container, composition/lifecycle
 │   ├── api/                    # HTTP routes (system, recommendations, smart, sources, history, alerts, locations, vehicles, parts, quality, operations)
@@ -99,6 +99,12 @@ The composition root uses `AsyncExitStack` for both HTTP clients and registers c
 One `api.operations.OperationRunner` is shared per app. Saturation returns 429 with `Retry-After`; provider failures return 502 and deadlines return 504. Success, errors, cancellation and deadlines return capacity. Smart reranking retains its 409/422 mapping and makes no acquisition calls. SSE validates the first snapshot before returning 200 and acquires capacity only during each search.
 
 `providers/http/httpx_public.py` shares bounded anonymous reads between specifications and parts. It removes inherited authentication headers, disables redirects and always closes responses. Curl transport and authenticated Maps/Waze policies remain separately selectable.
+
+## Observability
+
+The ASGI middleware generates a fresh `X-Request-ID` and times the full response. A context variable carries per-request or per-job counters through concurrent calls. Smart searches record discovery, routes, averages and ranking. Base jobs time fetch and step. Provider counts measure gated loads, not the HTTP requests inside a load. The pool wrapper separates checkout time from SQL calls, excluding transaction control.
+
+The container disables Uvicorn access logs. JSON metrics include generated IDs, fixed stages, numeric counters and exception classes. Empty polling cycles are sampled at 1/256. The lifespan task samples event-loop lag every 30 seconds. Production compose rotates container logs at 10 MB with three files. Use `scripts/diagnostics/host_resources.sh` manually on the host for resource auditing.
 
 ## Verification
 

@@ -17,6 +17,8 @@ from gaswise.domain.pricing.acquisition_context import (
 from gaswise.domain.pricing.batch_coverage import requested_radii, run_metrics
 from gaswise.domain.pricing.collection_bases import BASE_CATALOG, BASES
 from gaswise.domain.pricing.collection_errors import safe_failure_code
+from gaswise.infrastructure.observability import current
+from gaswise.infrastructure.observability import job as observe_job
 from gaswise.services.pricing.discovery import shared_viewport
 
 logger = logging.getLogger(__name__)
@@ -118,6 +120,7 @@ class BaseCollection:
     async def pending(self, source):
         return await self.cache._db("base_jobs_pending", source)
 
+    @observe_job("base_collection")
     async def step(self, source=None):
         if source in (None, "gasbuddy") and self.hotspots_enabled and monotonic() >= self.hotspot_sync_at:
             await self.cache._db("sync_hotspot_jobs", self.hotspot_request_budget)
@@ -149,7 +152,12 @@ class BaseCollection:
                         completed = True
                         return False
 
-                    quotes = await self._fetch(job)
+                    started = monotonic()
+                    try:
+                        quotes = await self._fetch(job)
+                    finally:
+                        if metrics := current.get():
+                            metrics.stages["fetch"] = (monotonic() - started) * 1000
                     attempt.update(run_metrics(quotes))
                     attempt["new_canonical_count"] = await self.cache._db(
                         "new_collection_canonical_count", job.id, attempt.pop("station_keys")
@@ -169,6 +177,8 @@ class BaseCollection:
                     interruption = "service_shutdown"
                     raise
                 except Exception as error:
+                    if metrics := current.get():
+                        metrics.failed(error)
                     delay, reason = self._failure_outcome(job.source, error, attempt)
                     await self.cache._db("finish_base_job", job.id, owner, delay, reason, 0, 0, dict(attempt))
                     completed = True

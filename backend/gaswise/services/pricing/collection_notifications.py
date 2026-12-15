@@ -7,6 +7,7 @@ from datetime import datetime
 
 from gaswise.domain.ports import TelegramDeliveryError
 from gaswise.domain.pricing.collection_reporting import failure_message, summary_message
+from gaswise.infrastructure.observability import current, job
 
 logger = logging.getLogger(__name__)
 
@@ -15,6 +16,7 @@ class CollectionNotifications:
     def __init__(self, store, sender):
         self.store, self.sender = store, sender
 
+    @job("collection_notifications")
     async def step(self):
         await self.store.queue_collection_summaries()
         owner = uuid.uuid4().hex
@@ -35,6 +37,8 @@ class CollectionNotifications:
                 raise TelegramDeliveryError('notification_kind_invalid', 86400)
             message_id = await self.sender.send(text)
         except TelegramDeliveryError as error:
+            if metrics := current.get():
+                metrics.failed(error)
             delay = max(error.retry_seconds, min(3600, 30 * 2 ** min(notice['attempts'] - 1, 7)))
             await self.store.finish_collection_notice(notice['id'], owner, error=error.code, retry_seconds=delay)
             logger.warning('Collection Telegram delivery deferred: %s', error.code)
