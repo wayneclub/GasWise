@@ -101,12 +101,41 @@ PUBLIC_EDGES = {
 LEGACY = {"api", "services", "providers", "domain"}
 # Remove each bridge when its policy or legacy import path moves.
 LEGACY_EXCEPTIONS = {
+    # V2-06 compatibility facades, existing DTOs and shared error types.
+    *((f"domain.vehicles.{name}", f"modules.vehicles.domain.{name}")
+      for name in ("fuel_policy", "listings", "matching", "requirements", "specification_assessment")),
+    *((f"services.vehicles.{name}", f"modules.vehicles.application.{name}")
+      for name in ("selection", "vin_selection", "plate_selection", "fuel_assessment", "popular_cache")),
+    ("services.pricing.alerts", "modules.alerts.application.alerts"),
+    ("domain.pricing.alerts", "modules.alerts.domain.policy"),
+    ("providers.storage.alerts", "modules.alerts.adapters.postgres.AlertRepository"),
+    ("providers.storage.vehicles", "modules.vehicles.adapters.postgres.VehicleRepository"),
+    *((f"modules.vehicles.{name}", "domain.ports.ProviderError")
+      for name in ("application.fuel_assessment", "application.plate_selection", "application.selection",
+                   "application.vin_selection", "domain.fuel_policy", "domain.listings")),
+    *((f"modules.vehicles.application.{name}", "domain.ports.UnsupportedPowertrainError")
+      for name in ("selection", "vin_selection")),
+    ("modules.vehicles.domain.listings", "domain.validation.urls.validate_hertz_listing_url"),
+    *((f"modules.vehicles.{name}", f"contracts.vehicles.{model}")
+      for name, models in {
+          "application.fuel_assessment": ("FuelAssessment", "FuelSpecificationEvidence", "VinRequest"),
+          "application.plate_selection": ("PlateResolution", "VinResolution"),
+          "application.selection": ("VehicleChoice", "VehicleResolution"),
+          "application.vin_selection": ("VehicleChoice", "VinResolution"),
+          "domain.specification_assessment": ("FuelSpecificationEvidence",),
+          "domain.requirements": ("VehicleFuelRecommendation",),
+      }.items() for model in models),
+    ("modules.alerts.application.alerts", "domain.ports.PushDeliveryError"),
+    ("modules.alerts.application.alerts", "domain.ports.PushEndpointGone"),
+    ("modules.parts.domain.fitment", "contracts.parts.PartsCrossCheck"),
+    *((f"providers.parts.{name}", "modules.parts.public.queries") for name in ("fitment", "mann", "product")),
+    ("providers.parts.fitment", "modules.parts.adapters.mann"),
+    ("providers.parts.mann", "modules.parts.adapters.mann"),
+    ("providers.parts.product", "modules.parts.adapters.product"),
     ("workflows.smart_search.collect", "domain.ports.SmartRoutingNotConfiguredError"),
     ("workflows.smart_search.collect", "domain.ports.VehicleCatalogNotConfiguredError"),
     ("workflows.smart_search.pipeline", "domain.ports.ProviderError"),
     ("workflows.smart_search.pipeline", "domain.pricing.offline.comparison_orderings"),
-    ("workflows.smart_search.pipeline", "domain.vehicles.fuel_policy.check_vehicle_fuel"),
-    ("workflows.smart_search.pipeline", "domain.vehicles.fuel_policy.resolve_fuel_query"),
     # V2-05 retains the existing result schemas and pricing evidence until their adapters move.
     *(("modules.recommendation.domain.ranking", f"contracts.search.{name}")
       for name in ("BreakEven", "Decision", "PriceComparison", "RankedStation", "StrategyRecommendation", "TopTierPreference")),

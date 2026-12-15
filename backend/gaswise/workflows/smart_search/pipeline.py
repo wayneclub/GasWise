@@ -9,7 +9,6 @@ from gaswise.contracts.search import Search, SearchResult
 from gaswise.contracts.vehicles import VehicleProfile
 from gaswise.domain.ports import ProviderError
 from gaswise.domain.pricing.offline import comparison_orderings
-from gaswise.domain.vehicles.fuel_policy import check_vehicle_fuel, resolve_fuel_query
 from gaswise.modules.recommendation.public.queries import (
     Ranking,
     decide,
@@ -19,6 +18,7 @@ from gaswise.modules.recommendation.public.queries import (
     score,
     shortlist,
 )
+from gaswise.modules.vehicles.public.queries import check_vehicle_fuel, resolve_fuel_query
 
 
 @dataclass(frozen=True)

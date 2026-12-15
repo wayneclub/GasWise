@@ -1,12 +1,13 @@
 """Coordinate acquisition, optional routing and signed delivery through injected operations."""
 
 import asyncio
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from time import perf_counter
 
 from gaswise.contracts.search import Search
 from gaswise.contracts.smart import SmartResult, SmartSnapshot
 from gaswise.domain.ports import SmartRoutingNotConfiguredError, VehicleCatalogNotConfiguredError
+from gaswise.shared.signing import SNAPSHOT_TTL
 from gaswise.workflows.smart_search.pipeline import SearchContext
 
 
@@ -64,7 +65,7 @@ async def collect_search(
         source_statuses=c.statuses,
         source_cache=observations or {},
         collected_at=now,
-        expires_at=now + timedelta(minutes=10),
+        expires_at=now + SNAPSHOT_TTL,
         warnings=c.warnings,
         unlocated_gasbuddy=c.unlocated[:100],
         discovery_area_covered=c.discovery_area_covered,

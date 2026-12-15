@@ -1,11 +1,5 @@
-"""Listing URL rules surfaced as provider errors, shared by services and adapters."""
+"""Compatibility exports for the V2 module."""
 
-from gaswise.domain.ports import ProviderError
-from gaswise.domain.validation.urls import validate_hertz_listing_url
+from gaswise.modules.vehicles.domain import listings as _impl
 
-
-def validate_listing_url(url):
-    try:
-        return validate_hertz_listing_url(url)
-    except ValueError:
-        raise ProviderError("hertz_invalid_listing_url") from None
+validate_listing_url = _impl.validate_listing_url

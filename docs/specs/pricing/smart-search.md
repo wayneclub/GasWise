@@ -129,13 +129,15 @@ for the requested gallons. Reranking changes both cards and break-even arithmeti
 without reacquiring prices or routes. See [cost model](backend-design.md#cost-model).
 
 HMAC signatures reject modified price/route data, including changed expiry. The signature covers a canonical JSON form (sorted keys, integral floats as integers), so a browser JSON round trip, which turns an untyped `3.0` into `3` and reorders integer-like keys, still verifies. Snapshots
-expire after 10 minutes and after process restart because the signing secret is
-process-local. Keep the snapshot only for the active transaction; don't write it to
-localStorage, a database or an oil-price archive. No server-side completed-response
-cache or price history is created. Responses use `Cache-Control: no-store`.
-Display original collection/source timestamps; reranking is not a refresh. Production
-multi-worker use requires an explicitly managed shared signing secret and user/session
-ownership; current authentication is the existing private service token.
+expire after 10 minutes. Their signed `key_id` identifies the issuing key. Earlier snapshots
+without this field remain verifiable only with the original v1 key. Reranking reissues
+the signature under the current key without extending snapshot expiry. PostgreSQL-backed
+keys survive restarts. Development without PostgreSQL uses an ephemeral key.
+
+Keep the snapshot only for the active transaction. Responses use `Cache-Control: no-store`.
+Display original collection and source timestamps. Signing protects integrity and does
+not encrypt trip details or establish user ownership. Progressive jobs remain process-local.
+See [deployment and rotation](../../../infra/README.md#snapshot-signing).
 
 ## Call discipline
 

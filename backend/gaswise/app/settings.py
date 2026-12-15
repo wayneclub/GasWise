@@ -29,6 +29,8 @@ class Settings(BaseSettings):
         extra="ignore",
         hide_input_in_errors=True,
     )
+    environment: Literal["development", "test", "production"] = "development"
+    snapshot_key_version: int | None = Field(default=None, ge=1, le=999999999)
     quotes_read_model: bool = False
     quotes_shadow: bool = False
     database_url: SecretStr = SecretStr("")
@@ -105,6 +107,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def expand_collection_preset(self):
+        if (self.environment == "production" or self.snapshot_key_version is not None) and not self.database_url.get_secret_value().strip():
+            raise ValueError("Production and snapshot key rotation require GASWISE_DATABASE_URL")
         if self.smart_alerts_enabled and not (
             self.database_url.get_secret_value()
             and self.push_vapid_public_key.get_secret_value()

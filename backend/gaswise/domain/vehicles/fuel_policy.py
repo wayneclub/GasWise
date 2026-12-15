@@ -1,36 +1,7 @@
-"""Vehicle fuel policy shared by discovery and ranking; no upstream IO."""
+"""Compatibility exports for the V2 module."""
 
-from gaswise.domain.ports import ProviderError
+from gaswise.modules.vehicles.domain import fuel_policy as _impl
 
-FUEL_GRADES = {
-    "Regular Gasoline": "regular",
-    "Midgrade Gasoline": "midgrade",
-    "Premium Gasoline": "premium",
-    "Diesel": "diesel",
-}
-
-
-def check_vehicle_fuel(vehicle, query):
-    if (vehicle.powertrain == "diesel") != (query.fuel_type == "diesel"):
-        raise ProviderError("vehicle_fuel_type_mismatch")
-
-
-def resolve_fuel_query(query, vehicle):
-    if (
-        vehicle
-        and vehicle.fuel_recommendation
-        and vehicle.fuel_recommendation.assessment_status == "conflict"
-        and (query.fuel_type is None or query.required_octane is None)
-    ):
-        raise ProviderError("vehicle_fuel_specification_conflict")
-    if query.fuel_type is None:
-        grade = FUEL_GRADES[vehicle.fuel_type] if vehicle else "premium"
-        query = query.model_copy(update={"fuel_type": grade})
-    if vehicle and vehicle.fuel_recommendation:
-        requirement = vehicle.fuel_recommendation
-        # A performance recommendation must not override a verified permitted minimum.
-        # When the minimum is unknown, retain the normal recommendation; temporary exceptions never qualify.
-        threshold = requirement.minimum_octane_aki or requirement.recommended_octane_aki
-        if threshold is not None:
-            query = query.model_copy(update={"required_octane": max(threshold, query.required_octane or 0)})
-    return query
+FUEL_GRADES = _impl.FUEL_GRADES
+check_vehicle_fuel = _impl.check_vehicle_fuel
+resolve_fuel_query = _impl.resolve_fuel_query

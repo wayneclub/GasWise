@@ -1,6 +1,5 @@
 """Canonical snapshot serialization, signing and expiration verification."""
 
-import hashlib
 import hmac
 import json
 import math
@@ -8,6 +7,7 @@ from datetime import UTC, datetime
 
 from gaswise.contracts.smart import SmartSnapshot
 from gaswise.domain.ports import InvalidSnapshotSignatureError, SnapshotExpiredError
+from gaswise.shared.signing import SigningKeys, signing_id
 
 
 def canonical(value):
@@ -29,16 +29,27 @@ def snapshot_bytes(snapshot: SmartSnapshot) -> bytes:
 class SnapshotSigner:
     """Signs client-held price snapshots and validates signatures against tampering and expiration."""
 
-    def __init__(self, secret: bytes):
-        self.secret = secret
+    def __init__(self, secret: bytes | SigningKeys):
+        self.keys = secret if isinstance(secret, SigningKeys) else SigningKeys(secret)
 
     def sign(self, snapshot: SmartSnapshot) -> str:
-        """Compute a canonical HMAC-SHA256 signature for the given snapshot."""
-        return hmac.new(self.secret, snapshot_bytes(snapshot), hashlib.sha256).hexdigest()
+        """Bind the issuing generation to the signed payload, including on reissue."""
+        snapshot.key_id = signing_id(self.keys.version)
+        return hmac.digest(self.keys.current, snapshot_bytes(snapshot), "sha256").hex()
 
     def verify(self, snapshot: SmartSnapshot, signature: str) -> None:
-        """Validate HMAC signature integrity and check that the snapshot has not expired."""
-        if not hmac.compare_digest(signature, self.sign(snapshot)):
+        now = datetime.now(UTC)
+        # Pre-rotation payloads omitted key_id entirely. Only v1 may verify those bytes.
+        key_id = snapshot.key_id or signing_id(1)
+        if key_id == signing_id(self.keys.version):
+            key = self.keys.current
+        elif (key_id == signing_id(self.keys.version - 1) and self.keys.previous is not None
+              and self.keys.previous_until is not None and now < self.keys.previous_until):
+            key = self.keys.previous
+        else:
             raise InvalidSnapshotSignatureError()
-        if datetime.now(UTC) >= snapshot.expires_at:
+        expected = hmac.digest(key, snapshot_bytes(snapshot), "sha256").hex()
+        if not signature.isascii() or not hmac.compare_digest(signature, expected):
+            raise InvalidSnapshotSignatureError()
+        if now >= snapshot.expires_at:
             raise SnapshotExpiredError()

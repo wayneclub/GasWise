@@ -8,7 +8,7 @@ GasWise organizes Python source by responsibility, then by domain or upstream so
 backend/
 ├── gaswise/
 │   ├── main.py
-│   ├── modules/                # Ports, repositories, acquisition, recommendation and trips
+│   ├── modules/                # Ports, repositories, acquisition, recommendation, trips, vehicles, parts and alerts
 │   ├── workflows/              # Smart search orchestration and route evaluation
 │   ├── infrastructure/         # Provider runtime, request/job metrics and SQL timing
 │   ├── shared/                 # Provider error classes
@@ -18,11 +18,11 @@ backend/
 │   ├── domain/
 │   │   ├── ports.py            # Provider capabilities and errors, including notification delivery errors
 │   │   ├── pricing/            # Comparison, ranking, identity, fuel costs, grade policy, GasBuddy brands, alerts, batch/cache/collection policies
-│   │   ├── vehicles/           # Fuel requirements, specification policy, matching and listing URL rules
+│   │   ├── vehicles/           # Compatibility exports for vehicle domain rules
 │   │   └── validation/         # Pure shared URL validation
 │   ├── services/
 │   │   ├── pricing/            # Search, source merge, progressive jobs, collection DTO bindings, shared cache, alerts, signer
-│   │   └── vehicles/           # Vehicle/VIN/plate selection and fuel assessment
+│   │   └── vehicles/           # Compatibility exports for vehicle application services
 │   └── providers/
 │       ├── storage/            # PostgreSQL repositories, transaction scopes and migrations
 │       ├── pricing/            # Registry, aggregation, generic feeds, demo and AAA
@@ -50,7 +50,11 @@ Executable diagnostics and research scripts are separately organized under `scri
 
 `app/bootstrap.py` constructs concrete providers and services and owns their lifetime. `api/` receives dependencies through FastAPI's `Depends` and invokes application operations. `services/` coordinates workflows; `domain/` owns rules and capabilities. Providers translate upstream protocols into contracts and can reuse domain rules. Contracts depend on other contracts and pure validation.
 
-Core rules and contracts must not import app wiring, HTTP routes, services or providers. Providers must not import services or app wiring. Services must not import app wiring, HTTP routes or providers: they reach adapters only through `domain/ports.py` protocols injected by `app/bootstrap.py`. HTTP routes must not import providers. Architecture tests enforce these boundaries, including imports inside functions. A shared drivetrain matching rule moved into `domain/vehicles/matching.py` so specification adapters no longer depend on the VIN service. Parts fitment and retailer search are scraping adapters, so they live in `providers/parts/` and routes call them through `services.parts`.
+Core rules and contracts must not import app wiring, HTTP routes, services or providers. Providers must not import services or app wiring. Services must not import app wiring, HTTP routes or providers: they reach adapters only through `domain/ports.py` protocols injected by `app/bootstrap.py`. HTTP routes must not import providers. Architecture tests enforce these boundaries, including imports inside functions.
+
+Vehicle rules and selection workflows live in `modules/vehicles/domain` and `application`. The search workflow calls the public fuel queries. The catalog receives only the vehicle repository. `modules/parts/adapters` parses product and manufacturer HTML. The fitment domain evaluates normalized identity, engine restrictions, catalog evidence and conflicting retailer results. Supplier requests remain in `providers/parts`.
+
+`modules/alerts` owns policy, installation authorization, watches, inbox and delivery orchestration. Bootstrap injects its PostgreSQL adapter directly alongside encryption and push delivery. The old vehicle, alert and parts import paths remain compatibility exports.
 
 Pricing search keeps I/O and math apart: `services/pricing/search.py` fetches routes, while `domain/pricing/ranking.py` scores, compares and orders candidates without I/O. `services/pricing/source_gate.py` owns per-source caching, request coalescing, concurrency slots and circuit breakers; `services/pricing/source_merge.py` merges each source into one station list. `domain/pricing/cache_port.py` defines the shared pricing-cache store port, implemented by `providers/storage/postgres.py` and used by `services/pricing/shared_cache.py`. `domain/pricing/acquisition_context.py` holds the context variables that tell transports, request budgets and collection logs whether a fetch is foreground or background, its purpose and its egress lane. Background workers set them together with `with acquisition(...)`, never as separate set/reset pairs.
 
@@ -71,7 +75,7 @@ The former flat `gaswise.models`, `gaswise.settings`, `gaswise.service`, `gaswis
 
 The `workflows/smart_search` package coordinates input resolution, candidate acquisition, routes, regional averages, ranking and signed delivery. The service supplies provider and cache operations. Both search paths use `SearchContext` and `evaluate_routes`. The shortlist preview orders estimates without building strategy cards or break-even details. Signed reranks use a location index over held routes and never acquire new data.
 
-Pure ranking, fuel and brand rules live in `modules/recommendation`, and geometric route estimates in `modules/trips`. Legacy pricing imports delegate to their public queries. The dependency tests enumerate remaining bridges to contract models, pricing comparison, offline ordering, vehicle policy and existing exceptions.
+Pure ranking, fuel and brand rules live in `modules/recommendation`, and geometric route estimates in `modules/trips`. Legacy pricing imports delegate to their public queries. The dependency tests enumerate remaining bridges to contract models, pricing comparison, offline ordering and existing exceptions.
 
 `Search` and smart reranking share `RankOptions`; payment, membership, octane, freshness, strategy and purchase parameters have one definition.
 

@@ -3050,6 +3050,8 @@ export interface components {
         };
         /** SmartSnapshot */
         "SmartSnapshot-Input": {
+            /** Key Id */
+            key_id?: string | null;
             query: components["schemas"]["Search-Input"];
             /** Stations */
             stations: components["schemas"]["Station-Input"][];
@@ -3101,6 +3103,8 @@ export interface components {
         };
         /** SmartSnapshot */
         "SmartSnapshot-Output": {
+            /** Key Id */
+            key_id?: string | null;
             query: components["schemas"]["Search-Output"];
             /** Stations */
             stations: components["schemas"]["Station-Output"][];

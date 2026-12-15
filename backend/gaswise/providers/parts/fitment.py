@@ -2,8 +2,6 @@
 
 import asyncio
 import re
-from html.parser import HTMLParser
-from urllib.parse import parse_qs, unquote
 
 from gaswise.contracts.parts import PartsCrossCheck as PartsCrossCheck
 from gaswise.contracts.parts import PartsEvidence as PartsEvidence
@@ -11,6 +9,8 @@ from gaswise.contracts.parts import PartsRequest as PartsRequest
 from gaswise.contracts.parts import PartsResult as PartsResult
 from gaswise.domain.ports import ProviderError
 from gaswise.domain.validation.urls import amazon_url as amazon_url
+from gaswise.modules.parts.adapters import mann as _mann
+from gaswise.modules.parts.public import queries
 from gaswise.providers.http.httpx_public import HTTPXPublicReader
 from gaswise.providers.parts.autozone import AutoZoneParts
 from gaswise.providers.parts.mann import MannRows, match_mann_rows
@@ -18,125 +18,12 @@ from gaswise.providers.parts.oreilly import OReillyParts
 from gaswise.providers.parts.product import brand_key, identify_amazon
 from gaswise.providers.parts.search import search_parts
 
-
-def retailer_cross_check(evidence):
-    retailers = [e for e in evidence if e.source in {"autozone", "oreilly"}]
-    states = {"autozone": "not_queried", "oreilly": "not_queried"}
-    states.update({e.source: e.status for e in retailers})
-    direct = [e for e in retailers if e.product_relation in {"direct_product", "verified_interchange"}]
-    decisions = {
-        e.source: e.status
-        for e in direct
-        if e.scope == "vehicle_fitment" and e.status in {"matched", "incompatible"}
-    }
-    result = PartsCrossCheck(source_statuses=states, verified_sources=sorted(decisions))
-    if any(e.status == "matched" for e in direct) and any(e.status == "incompatible" for e in direct):
-        result.status = "conflict"
-        result.detail = (
-            "Sources disagree about the requested product's application, not about store-brand availability."
-        )
-    elif "matched" in decisions.values():
-        result.status = "supported"
-        result.detail = "The requested product has verified vehicle fitment; another retailer need not stock the same brand or part."
-    elif "incompatible" in decisions.values():
-        result.status = "rejected"
-        result.detail = (
-            "Exact-product or manufacturer-verified OEM-reference fitment rejects the requested application."
-        )
-    return result
-
-
-class ApplicationParser(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.rows = []
-
-    def handle_starttag(self, tag, attrs):
-        value = dict(attrs).get("data-g-binding-params", "")
-        if tag == "a" and "vehicleName%3D" in value:
-            row = {k: v[0] for k, v in parse_qs(unquote(value).lstrip("?"), keep_blank_values=True).items()}
-            keys = (
-                "vehicleMake",
-                "vehicleName",
-                "modelSeriesName",
-                "engineCode",
-                "ccm",
-                "vehicleManufacturedFrom",
-                "vehicleManufacturedTo",
-                "serialNumberRange",
-            )
-            if all(row.get(k) for k in keys[:-1]):
-                row = {k: row.get(k, "") for k in keys}
-                if row not in self.rows:
-                    self.rows.append(row)
-
-
-def compact(value):
-    return re.sub(r"[^A-Z0-9]", "", (value or "").upper())
-
-
-def assess_applications(vehicle, rows):
-    """Absence from a regional catalog is not evidence of incompatibility."""
-    names = [compact(v) for v in (vehicle.trim, vehicle.model, vehicle.series) if v]
-    candidates = []
-    for row in rows:
-        name = compact(row["vehicleName"])
-        if compact(row["vehicleMake"]) != compact(vehicle.make):
-            continue
-        if not any(name == n or name == n + "4MATIC" for n in names):
-            continue
-        try:
-            first, last = int(row["vehicleManufacturedFrom"][:4]), int(row["vehicleManufacturedTo"][:4])
-            liters = float(row["ccm"]) / 1000
-        except (ValueError, TypeError):
-            continue
-        if vehicle.year is None or not first <= vehicle.year <= last:
-            continue
-        if vehicle.engine_liters is None or abs(float(vehicle.engine_liters) - liters) > 0.06:
-            continue
-        candidates.append(row)
-    if not candidates:
-        return (
-            "needs_confirmation",
-            [],
-            ["No exact application candidate; regional catalog absence does not prove non-fitment."],
-        )
-    # Exact engine-code evidence is necessary; displacement alone is insufficient.
-    confirmed = []
-    for row in candidates:
-        if not vehicle.model or compact(vehicle.model) not in compact(row["modelSeriesName"]):
-            continue
-        if not vehicle.series or compact(vehicle.series) not in compact(row["modelSeriesName"]):
-            continue
-        if not vehicle.engine_model or compact(vehicle.engine_model) != compact(row["engineCode"]):
-            continue
-        if "4MATIC" in compact(row["vehicleName"]) and not vehicle.drive:
-            continue
-        if "4MATIC" in compact(row["vehicleName"]) and not any(
-            x in vehicle.drive.lower() for x in ("all-wheel", "4wd", "4-wheel", "awd")
-        ):
-            continue
-        if row["serialNumberRange"] or vehicle.year in {
-            int(row["vehicleManufacturedFrom"][:4]),
-            int(row["vehicleManufacturedTo"][:4]),
-        }:
-            continue
-        confirmed.append(row)
-    if confirmed and set(vehicle.error_codes) == {"0"} and vehicle.check_digit_matches:
-        return (
-            "compatible",
-            confirmed,
-            [
-                "Manufacturer application matches decoded identity and exact engine code; no serial restriction in the matched row."
-            ],
-        )
-    return (
-        "needs_confirmation",
-        candidates,
-        [
-            "Application candidates found, but engine code, chassis series, drivetrain or production/serial restrictions need confirmation."
-        ],
-    )
+ApplicationParser = _mann.ApplicationParser
+assess_applications = queries.assess_applications
+compact = queries.compact
+decide_fitment = queries.decide_fitment
+reconcile_supplied_identity = queries.reconcile_supplied_identity
+retailer_cross_check = queries.retailer_cross_check
 
 
 class PartsProvider:
@@ -305,59 +192,3 @@ def retailer_unavailable(source):
         "provider_error": "provider_lookup_failed",
         "detail": "Retailer lookup failed; the other retailer is assessed independently.",
     }
-
-
-def reconcile_supplied_identity(product, query):
-    """A user-supplied brand and part number either confirm, conflict with, or stand in for the ASIN."""
-    if not (query.brand and query.part_number):
-        return
-    if product["status"] == "identified" and (
-        brand_key(product["brand"]) != brand_key(query.brand)
-        or compact(query.part_number) not in {compact(n) for n in product["identifiers"]}
-    ):
-        product["status"] = "conflict"
-    elif product["status"] != "identified":
-        product.update(
-            status="user_supplied_unverified",
-            brand=query.brand,
-            mpn=query.part_number,
-            identifiers=[query.part_number],
-        )
-
-
-def decide_fitment(result):
-    """Combine direct and interchange evidence; any disagreement suppresses a verdict."""
-    fit = [
-        e
-        for e in result.evidence
-        if e.scope != "product_identity"
-        and e.product_relation in {"direct_product", "verified_interchange"}
-    ]
-    positives = [e for e in fit if e.status == "matched"]
-    negatives = [e for e in fit if e.status == "incompatible"]
-    if positives and negatives:
-        result.status = "conflict"
-        result.reasons.append("Catalog sources disagree; automatic compatibility is suppressed.")
-    elif negatives:
-        result.status = "incompatible"
-        result.verification_scope = next(
-            (e.scope for e in negatives if e.scope == "vehicle_fitment"), "catalog_application"
-        )
-        result.reasons.extend(e.detail or "Supplier rejects this application." for e in negatives)
-    elif any(e.status == "conditional" for e in fit):
-        result.reasons.extend(c for e in fit for c in e.conditions)
-    elif positives:
-        strong = next(
-            (e for e in positives if e.scope in {"engine_application", "vehicle_fitment"}), None
-        )
-        if strong:
-            result.status = "compatible"
-            result.verification_scope = strong.scope
-            result.reasons.append(strong.detail or "Supplier vehicle configuration and exact product match.")
-        else:
-            result.verification_scope = "catalog_application"
-            result.reasons.append("Catalog application found; native selected-vehicle fitment remains unverified.")
-    else:
-        result.reasons.append(
-            "No verified application; missing records or blocked sources are not incompatibility."
-        )

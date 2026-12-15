@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+import logging
 import secrets
 from contextlib import AsyncExitStack, asynccontextmanager
 
@@ -11,7 +12,9 @@ from gaswise.app.settings import Settings
 from gaswise.infrastructure.provider_runtime.budget import RequestBudget
 from gaswise.infrastructure.provider_runtime.egress import PooledGasBuddySession, PooledHTTPClient
 from gaswise.modules.acquisition.public.types import AcquisitionPorts
+from gaswise.modules.alerts.application.alerts import SmartAlerts
 from gaswise.modules.pricing.adapters.latest import LatestQuotes
+from gaswise.modules.vehicles.application.popular_cache import warm_popular_vehicle_records
 from gaswise.providers.gasbuddy.feed import GasBuddyFeedProvider
 from gaswise.providers.gasbuddy.http_session import GasBuddyHTTPSession
 from gaswise.providers.gasbuddy.web import GasBuddyWebProvider
@@ -38,7 +41,6 @@ from gaswise.providers.vehicles.plate import AutoZonePlateProvider, PlateProvide
 from gaswise.providers.vehicles.specifications import SpecificationProvider
 from gaswise.providers.vehicles.vin import VinProvider
 from gaswise.providers.waze.provider import WazeProvider
-from gaswise.services.pricing.alerts import SmartAlerts
 from gaswise.services.pricing.base_collection import BaseCollection
 from gaswise.services.pricing.collection_notifications import CollectionNotifications
 from gaswise.services.pricing.demand_refresh import DemandQueryRefresh
@@ -46,7 +48,6 @@ from gaswise.services.pricing.inventory_patrol import InventoryPatrol
 from gaswise.services.pricing.search import SearchService
 from gaswise.services.pricing.shared_cache import SharedPricingCache
 from gaswise.services.pricing.smart import SmartService
-from gaswise.services.vehicles.popular_cache import warm_popular_vehicle_records
 
 
 def run_in_background(stack: AsyncExitStack, coroutine):
@@ -271,9 +272,10 @@ async def build_services(settings: Settings, overrides: ProviderOverrides):
         if settings.database_url.get_secret_value():
             store = await PostgresPricingCache.connect(settings.database_url.get_secret_value())
             stack.push_async_callback(store.close)
+            signing_keys = await store.security.snapshot_keys(settings.snapshot_key_version)
             await store.seed_station_inventory()
             if isinstance(vehicles, VehicleProvider):
-                vehicles.persistent_cache = store
+                vehicles.persistent_cache = store.vehicles
                 run_in_background(stack, warm_popular_vehicle_records(vehicles))
             shared_cache = SharedPricingCache(
                 store, settings.pricing_cache_fresh_seconds,
@@ -288,12 +290,16 @@ async def build_services(settings: Settings, overrides: ProviderOverrides):
             run_in_background(stack, shared_cache.maintain())
             if settings.smart_alerts_enabled:
                 alerts = SmartAlerts(
-                    store,
+                    store.alerts,
                     PushSubscriptionCipher(settings.push_subscription_key.get_secret_value()),
                     WebPushSender(settings.push_vapid_private_key.get_secret_value(), settings.push_vapid_subject),
                     settings.push_vapid_public_key.get_secret_value(),
                 )
                 run_in_background(stack, alerts.run())
+
+        else:
+            logging.getLogger(__name__).warning("Using a process-local snapshot key without PostgreSQL")
+            signing_keys = secrets.token_bytes(32)
 
         caps = register_capabilities(
             shared_cache=shared_cache, vehicles=vehicles, aaa=aaa, parts=parts,
@@ -304,7 +310,7 @@ async def build_services(settings: Settings, overrides: ProviderOverrides):
             router=live_router,
         )
         smart = SmartService(
-            await store.snapshot_signing_key() if shared_cache is not None else secrets.token_bytes(32),
+            signing_keys,
             settings.mode,
             gasbuddy=caps.gasbuddy, google=caps.google, waze=caps.waze,
             maps_web=caps.maps_web, router=caps.router, vehicles=caps.vehicles,

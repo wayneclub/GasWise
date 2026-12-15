@@ -1,8 +1,8 @@
 # Smart Alerts & Price Watches
 
-> Status: current. Last updated: 2026-12-13.
+> Status: current. Last updated: 2026-12-15.
 
-Smart Alerts provides Web Push notifications and in-app alert inbox delivery for watched stations and refueling need states. All endpoints require GasWise Bearer authentication and are implemented in `backend/gaswise/api/alerts.py` and `backend/gaswise/services/pricing/alerts.py`.
+Smart Alerts provides Web Push notifications and in-app alert inbox delivery for watched stations and refueling need states. All endpoints require GasWise Bearer authentication and are implemented in `backend/gaswise/api/alerts.py` and `backend/gaswise/modules/alerts/application/alerts.py`.
 
 ## Availability & Configuration
 

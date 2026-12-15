@@ -195,7 +195,7 @@ Standard gate per package: `npm run preflight` and `npm run docs:check`; plus th
 | V2-04a | Provider runtime consolidation | 02 | done |
 | V2-04b | Acquisition module, lease fencing, decouple from `SmartService` | 04a | done |
 | V2-05 | Search workflow, trips, recommendation, recompute rules | 03, 04b | locally verified |
-| V2-06 | Vehicles, parts, alerts modules; signing-key rotation | 02 | todo |
+| V2-06 | Vehicles, parts, alerts modules; signing-key rotation | 02 | locally verified |
 | V2-07 | Runtime roles and cross-process tests | 04b, 00b | todo |
 | V2-08 | Frontend layers and state ownership | 00 | todo (parallelizable) |
 | V2-09 | Performance verification | 05, 07, 08 | todo |
@@ -254,7 +254,7 @@ Any agent (Claude, Codex, Cursor, Antigravity) MAY resume from this file and its
 ## Handover
 
 - Branch: `main`. Base commit: `5015bfa`. Latest V2 commit: see `git log -- docs/proposals/architecture-v2`.
-- Current state: **V2-00 through V2-04b complete, V2-05 locally verified**. Provider capability ports and runtime are wired.
+- Current state: **V2-00 through V2-04b complete, V2-05 and V2-06 locally verified**. Provider capability ports and runtime are wired.
 - V2-00 results:
   - Goldens: `backend/tests/golden/` (16 tests). Regenerate only for an intended change: `GASWISE_UPDATE_GOLDEN=1 uv run pytest tests/golden`. Smart goldens mask timestamps; domain goldens use a fixed clock. No fixture reaches decision `robust`.
   - Baseline: `cd backend && uv run python ../scripts/diagnostics/architecture_baseline.py --runs 50`.
@@ -281,4 +281,5 @@ Any agent (Claude, Codex, Cursor, Antigravity) MAY resume from this file and its
 - V2-04b local 20-batch PostgreSQL benchmark, default quote path: warm P95 18.79 ms with zero provider calls, concurrent collection 20.75 ms (+10.4%, above the 10% target), cold 82.33 ms, rerank 200 candidates 51.39 ms. Production coverage and latency remain unverified. Review the [queue migration](../../architecture/caching/shared-pricing-cache.md#persistent-demand-driven-warming) before owner-approved deployment.
 - V2-05 local checks passed with unchanged goldens, 980 backend tests, 242 frontend tests and 16 gateway/analytics tests. The new client handles cancellation and unfamiliar states. Prior installed PWAs were not device-tested. Cancellation and supersession require explicit job IDs. See [smart search](../../specs/pricing/smart-search.md#progressive-jobs).
 - V2-05 local PostgreSQL, 20 batches, default quote path. Rerank 200 P95 67.51 ms with zero SQL and provider calls. Warm P95 38.91 ms with zero provider calls, 51.47 ms during collection (+32.3%, above target), cold 123.75 ms. This run excluded concurrent frontend checks. An earlier run overlapping those checks saw warm 199.33 ms and 457.55 ms during collection. No general latency improvement established. The owner-run pre-change live baseline was not collected.
-- Next action: V2-06 vehicles, parts, alerts and signing-key rotation. Carry the contention gate into V2-07 and keep production verification open.
+- V2-06 moved vehicle rules and selection, fitment judgment, product and manufacturer parsers, alert policy and delivery, and the vehicle and alert repositories. Local PostgreSQL tests cover installation isolation, legacy v1 snapshots, concurrent rotation, restart and retirement. Smart search and rerank goldens add only `key_id`. No production rotation was performed. See [snapshot signing](../../../infra/README.md#snapshot-signing).
+- Next action: V2-07 runtime roles, pool separation and cross-process tests. Recheck contention. Keep the production default at `all` and leave live verification with the owner.

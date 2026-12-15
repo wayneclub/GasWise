@@ -6,4 +6,4 @@
 
 | Topic | Owner / Scope | Status | Doc |
 | --- | --- | --- | --- |
-| Architecture V2 | Backend, frontend, data, runtime | active work (V2-06 next) | [architecture-v2/README.md](architecture-v2/README.md) |
+| Architecture V2 | Backend, frontend, data, runtime | active work (V2-07 next) | [architecture-v2/README.md](architecture-v2/README.md) |

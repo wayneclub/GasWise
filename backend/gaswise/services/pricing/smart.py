@@ -80,7 +80,7 @@ class SmartService:
         *,
         gate: SourceGate | None = None,
     ):
-        self.secret, self.mode = secret, mode
+        self.mode = mode
         self.gasbuddy, self.google, self.router, self.demo = gasbuddy, google, router, demo
         self.waze = waze
         self.maps_web = maps_web

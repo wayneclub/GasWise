@@ -7667,6 +7667,18 @@
       },
       "SmartSnapshot-Input": {
         "properties": {
+          "key_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^snapshot-signing-v[1-9][0-9]{0,8}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Id"
+          },
           "query": {
             "$ref": "#/components/schemas/Search-Input"
           },
@@ -7822,6 +7834,18 @@
       },
       "SmartSnapshot-Output": {
         "properties": {
+          "key_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^snapshot-signing-v[1-9][0-9]{0,8}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Id"
+          },
           "query": {
             "$ref": "#/components/schemas/Search-Output"
           },

@@ -1955,6 +1955,7 @@
     "estimate_unrouted_routes": false,
     "expires_at": "<volatile>",
     "inventory": [],
+    "key_id": "<volatile>",
     "query": {
       "allow_unknown_payment": false,
       "comparison_station_ids": [],

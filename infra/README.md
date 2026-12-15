@@ -28,6 +28,26 @@ private `.env`; no new database container or public port is created. The backend
 existing `vpn_egress` network also reaches this DB endpoint, but only the GasBuddy
 HTTP client uses the US proxy. See [shared pricing cache](../docs/architecture/caching/shared-pricing-cache.md).
 
+## Snapshot signing
+
+Production Compose sets `GASWISE_ENVIRONMENT=production`. Startup requires PostgreSQL.
+The backend reuses the existing `snapshot-signing-v1` row in `gaswise.runtime_secrets`
+and initializes it only on first setup. Keep `GASWISE_SNAPSHOT_KEY_VERSION` unset
+to use the persisted generation. A missing active key after initialization stops startup.
+
+To rotate, set the version to the next integer (first rotation is `2`) and restart
+the API as one coordinated replacement. Each process loads its keys at startup.
+Do not mix old and new signers. Concurrent starts at the same version reuse one
+generation. A transaction persists the generation and grace deadline. Remove the
+override after the rollout or keep it equal to the current version.
+
+Verification accepts only the current generation and its immediate predecessor
+for 12 minutes after rotation (10-minute snapshot lifetime plus two minutes).
+Restarts preserve the deadline. The backend rejects early subsequent rotations,
+skipped versions and downgrades. Older rows remain in PostgreSQL but are never
+selected for verification after retirement. Rolling back to a build without
+`key_id` support requires clients to search again.
+
 ## Deploy an image already published by GitHub Actions
 
 ```sh

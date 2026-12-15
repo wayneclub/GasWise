@@ -52,6 +52,8 @@ class SourceCacheStatus(Model):
 
 
 class SmartSnapshot(Model):
+    key_id: str | None = Field(default=None, pattern=r"^snapshot-signing-v[1-9][0-9]{0,8}$",
+                               exclude_if=lambda value: value is None)
     query: Search
     stations: list[Station] = Field(max_length=1000)
     source_statuses: list[SourceStatus] = Field(max_length=30)
