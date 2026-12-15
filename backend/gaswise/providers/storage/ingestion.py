@@ -1,11 +1,10 @@
 """Coordinate public observations without splitting the live-lease transaction."""
-import hashlib
 import json
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from gaswise.domain.pricing.alerts import purchase_condition_key
-from gaswise.domain.pricing.cache_policy import prune_quotes, public_quotes, quote_expiry
+from gaswise.domain.pricing.cache_policy import observation_key, prune_quotes, public_quotes, quote_expiry
 
 from .acquisition import AcquisitionRepository
 from .inventory import StationInventory, station_attributes, station_metadata
@@ -49,36 +48,37 @@ class Ingestion:
             await self._observe(connection, [station.model_dump(mode="json") for station in stations])
 
     async def _observe(self, connection, quotes):
-        now = datetime.now(UTC)
-        stations, prices, history = [], [], []
-        for quote in quotes:
-            source = quote.get("source", "unknown")
-            station_id = str(quote["id"])
-            metadata = station_metadata(quote)
-            fetched = datetime.fromisoformat(quote["fetched_at"].replace("Z", "+00:00"))
-            if fetched.tzinfo is None:
-                fetched = fetched.replace(tzinfo=UTC)
-            stations.append((source, station_id, quote.get("canonical_id"), json.dumps(metadata), fetched))
-            expires = quote_expiry(quote)
-            if expires is None or expires <= now:
-                continue
-            reported = datetime.fromisoformat(quote["price_updated_at"].replace("Z", "+00:00")) if quote.get("price_updated_at") else None
-            condition = purchase_condition_key(
-                quote.get("membership_required"), quote.get("octane"),
-                quote.get("currency"), quote.get("unit"),
-            )
-            # Exclude retrieval time from identity: duplicate searches must not
-            # look like new price reports. Unknown-time observations get daily buckets.
-            identity = (source, station_id, quote["fuel_type"], quote["payment_type"],
-                        condition, str(quote["price_per_gallon"]),
-                        reported.isoformat() if reported else fetched.date().isoformat())
-            observation = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
-            attributes = station_attributes(quote)
-            history.append((observation, source, station_id, quote.get("canonical_id"),
-                            quote["fuel_type"], quote["payment_type"], condition,
-                            quote["price_per_gallon"], reported, fetched, json.dumps(attributes)))
-            prices.append((source, station_id, quote["fuel_type"], quote["payment_type"], condition,
-                           json.dumps(quote), reported, fetched, expires))
+        stations, prices, history = observation_rows(quotes, datetime.now(UTC))
         # Pipeline batches instead of making two network round-trips per quote.
         await self.stations.upsert_stations(connection, stations)
         await self.pricing.write_observations(connection, prices, history)
+
+
+def observation_rows(quotes, now):
+    """Encode the same identity, purchase conditions and timestamps for live writes and replay."""
+    stations, prices, history = [], [], []
+    for quote in quotes:
+        source = quote.get("source", "unknown")
+        station_id = str(quote["id"])
+        metadata = station_metadata(quote)
+        fetched = datetime.fromisoformat(quote["fetched_at"].replace("Z", "+00:00"))
+        if fetched.tzinfo is None:
+            fetched = fetched.replace(tzinfo=UTC)
+        stations.append((source, station_id, quote.get("canonical_id"), json.dumps(metadata), fetched))
+        expires = quote_expiry(quote)
+        if expires is None or expires <= now:
+            continue
+        reported = datetime.fromisoformat(quote["price_updated_at"].replace("Z", "+00:00")) if quote.get("price_updated_at") else None
+        condition = purchase_condition_key(
+            quote.get("membership_required"), quote.get("octane"),
+            quote.get("currency"), quote.get("unit"),
+        )
+        key = (source, station_id, quote["fuel_type"], quote["payment_type"], condition)
+        observation = observation_key(key, quote["price_per_gallon"], reported, fetched)
+        attributes = station_attributes(quote)
+        history.append((observation, source, station_id, quote.get("canonical_id"),
+                        quote["fuel_type"], quote["payment_type"], condition,
+                        quote["price_per_gallon"], reported, fetched, json.dumps(attributes)))
+        prices.append((source, station_id, quote["fuel_type"], quote["payment_type"], condition,
+                       json.dumps(quote), reported, fetched, expires))
+    return stations, prices, history

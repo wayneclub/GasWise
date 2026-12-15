@@ -29,6 +29,8 @@ class Settings(BaseSettings):
         extra="ignore",
         hide_input_in_errors=True,
     )
+    quotes_read_model: bool = False
+    quotes_shadow: bool = False
     database_url: SecretStr = SecretStr("")
     collection_telegram_enabled: bool = False
     collection_telegram_bot_token: SecretStr = SecretStr("")

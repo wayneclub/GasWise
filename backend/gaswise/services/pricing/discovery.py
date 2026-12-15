@@ -43,7 +43,7 @@ MAPS_WAVE = 8
 MAPS_CACHE_SECONDS = 300
 
 
-async def discover_maps(service, search, query):
+async def discover_maps(service, search, query, *, inventory=None):
     """One whole-area request, then waves of nearest unproven points within the request budget.
 
     Waves shrink the query radius wherever a page fills up inside it, so dense blocks
@@ -52,7 +52,7 @@ async def discover_maps(service, search, query):
     limit = search_limit_meters(search)
     coverage = Coverage(search.origin, limit)
     outcomes = []
-    known = await known_inventory(service, search.origin, limit)
+    known = await inventory() if inventory else await known_inventory(service, search.origin, limit)
     catalog = {row['canonical_id'].removeprefix('google_places:'): row for row in known
                if row['source'] == 'google_maps_web' and (row.get('canonical_id') or '').startswith('google_places:')}
     if hasattr(coverage, 'remember'):
@@ -159,6 +159,16 @@ async def acquire(service, search, query, timings=None, sources=None):
             if timings is not None:
                 timings[name] = round((perf_counter() - started) * 1000, 1)
 
+    # Maps and Waze filter the same catalog snapshot. Share only this acquisition,
+    # so a later search sees new station identities and expired tasks never linger.
+    catalog_task = None
+
+    async def inventory():
+        nonlocal catalog_task
+        if catalog_task is None:
+            catalog_task = asyncio.create_task(known_inventory(service, search.origin, search_limit_meters(search)))
+        return await catalog_task
+
     requests = {}
     waze_metrics = {}
     if service.gasbuddy is not None and (sources is None or "gasbuddy" in sources):
@@ -175,14 +185,15 @@ async def acquire(service, search, query, timings=None, sources=None):
             service.gate.cached("gasbuddy:" + gb.model_dump_json(), lambda: service.gasbuddy.prices(gb), refresh=query.force_refresh),
         )
     if service.maps_web is not None and (sources is None or "maps" in sources):
-        requests["maps"] = timed("discovery_maps", discover_maps(service, search, query))
+        requests["maps"] = timed("discovery_maps", discover_maps(service, search, query, inventory=inventory))
     if service.waze is not None and (sources is None or "waze" in sources):
         centre, radius = shared_viewport(search.origin, search_limit_meters(search))
         # Waze's wire request is independent of grade. Store all grades once,
         # using the same versioned namespace as fixed-base collection.
         waze = GooglePriceSearch(origin=centre, fuel_type="regular", radius_meters=min(50000, radius), max_results=20)
 
-        requests["waze"] = timed("discovery_waze", discover_waze(service, search, query, waze, radius, waze_metrics))
+        requests["waze"] = timed("discovery_waze", discover_waze(
+            service, search, query, waze, radius, waze_metrics, inventory=inventory))
     # Per-source failures stay isolated; cancellation still propagates to all waiters.
     values = await asyncio.gather(*requests.values(), return_exceptions=True)
     result = dict(zip(requests, values, strict=True))
@@ -192,9 +203,9 @@ async def acquire(service, search, query, timings=None, sources=None):
 
 
 
-async def discover_waze(service, search, query, waze, radius, waze_metrics):
+async def discover_waze(service, search, query, waze, radius, waze_metrics, *, inventory):
     """The shared all-fuel Waze tile, plus up to three coarse cells holding known missing stations."""
-    known = await known_inventory(service, search.origin, search_limit_meters(search))
+    known = await inventory()
     known = [row for row in known if row['source'] == 'waze']
     merged, seen, returned, loads, hits = {}, set(), 0, 0, 0
 

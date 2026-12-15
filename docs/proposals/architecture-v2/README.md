@@ -191,7 +191,7 @@ Standard gate per package: `npm run preflight` and `npm run docs:check`; plus th
 | V2-00b | Observability baseline and infrastructure benchmark | 00 | done |
 | V2-01 | Module skeleton, public-surface layout and dependency tests | 00 | done |
 | V2-02 | Typed repositories, unit of work, migration runner | 01 | done |
-| V2-03 | Stations and pricing pipeline (`quotes` read path behind flag, aliases) | 02, 00b | todo |
+| V2-03 | Stations and pricing pipeline (`quotes` read path behind flag, aliases) | 02, 00b | done (default off) |
 | V2-04a | Provider runtime consolidation | 02 | done |
 | V2-04b | Acquisition module, lease fencing, decouple from `SmartService` | 04a | todo |
 | V2-05 | Search workflow, trips, recommendation, recompute rules | 03, 04b | todo |
@@ -254,7 +254,7 @@ Any agent (Claude, Codex, Cursor, Antigravity) MAY resume from this file and its
 ## Handover
 
 - Branch: `main`. Base commit: `5015bfa`. Latest V2 commit: see `git log -- docs/proposals/architecture-v2`.
-- Current state: **V2-00 through V2-02 and V2-04a complete**. Provider capability ports and runtime are wired.
+- Current state: **V2-00 through V2-04a complete**. Provider capability ports and runtime are wired.
 - V2-00 results:
   - Goldens: `backend/tests/golden/` (16 tests). Regenerate only for an intended change: `GASWISE_UPDATE_GOLDEN=1 uv run pytest tests/golden`. Smart goldens mask timestamps; domain goldens use a fixed clock. No fixture reaches decision `robust`.
   - Baseline: `cd backend && uv run python ../scripts/diagnostics/architecture_baseline.py --runs 50`.
@@ -275,4 +275,6 @@ Any agent (Claude, Codex, Cursor, Antigravity) MAY resume from this file and its
 - V2-02 verified locally on PostgreSQL 16.14. Replaying the previous image schema after migration succeeds. A separate adoption trial with 10,000 synthetic warm queries took 200 ms (18 backend CPU ticks, ~6.4 MB WAL on tmpfs). Production row counts and physical storage costs remain unknown. The owner must approve the first deployment containing the runner.
 - Performance remains open. Two paired runs of the same local workload gave warm P95 17.71 → 21.64 and 17.13 → 22.68 ms. Collection P95 after the split was 22.20 and 18.15 ms. The second pair overlapped local testing. Both retained zero warm provider loads. Repeat under isolated load and profile before claiming non-regression. These are synthetic service timings.
 - V2-04a resource review (source inspection): gate TTL/LRU capacities 256/64/16, vehicle cache 128 and geocoder 32. Cache copies isolate consumers. Shared reads still prune twice, cleanup can retain many changed blobs, and seed reads load all cached responses. Measure before changing retention or copy semantics. GasBuddy foreground/background sessions are separate and expire when idle. Browser contexts close per operation or session expiry, Chromium remains resident until shutdown. Runtime memory has not been measured.
-- Next action: V2-03 stations and pricing, then V2-04b acquisition and fencing.
+- V2-03 local acceptance with the V2-00b workload and `--quotes off`, `on`, `shadow` in separate databases. Warm P95 18.36 → 16.12 ms (baseline 17.71), median SQL calls 10 → 7, zero provider loads. Warm with collection 21.07 → 18.86 ms (+17% vs enabled idle, still above the 10% target). Cold 87.30 → 93.23 ms. Different-area batch 139.34 → 152.91 ms. Rerank 200 P95 31.57 ms enabled with no SQL or provider loads. Small synthetic samples vary. Recheck contention and cold latency before rollout.
+- Shadow recorded 145 equal comparisons and 96 timestamp-only differences across 241 comparisons. No station, source, price, terms or ranking differences in this fixture. Both switches remain off by default. Production validation and owner approval for the migration deployment remain outstanding.
+- Next action: V2-04b acquisition, lease fencing and demand privacy. Review pending data and runtime proposal edits before changing those contracts.

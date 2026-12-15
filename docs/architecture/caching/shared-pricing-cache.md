@@ -35,6 +35,16 @@ The table definitions ship in `gaswise/providers/storage/schema.sql`:
 - `warm_queries`: public provider viewport queries, last foreground demand,
   fourteen-day expiry, next due time and a cross-worker job lease.
 
+## Candidate reads and recovery
+
+Migration 0003 adds one-hop station aliases. Merge transactions serialize alias writers, flatten incoming links and reject cycles. Inventory, history queries, payment inference, projected candidates and alert conflict checks resolve old identities without rewriting observations.
+
+The pricing and station repositories live in their modules' adapters. The legacy storage paths remain import bridges. Maps and Waze share one inventory read per acquisition. The optional [smart search projection](../../specs/pricing/smart-search.md) uses one ordered join across quotes, stations, aliases and observation history. An already recorded observation can reuse a newer candidate without a repeat write. Missing evidence goes through the normal ingestion transaction before the final read. Source timestamps and expiry are rechecked at read time.
+
+An older fetch cannot replace newer evidence. Two undated observations use fetch order. An undated sighting of the same live dated price can advance only the fetch time, preserving the report and expiration. A changed undated price waits for expiry of the dated quote. History retains each distinct observation.
+
+History merges attributes and lacks the original DTO and expiry, so recovery is partial. From backend, run `uv run python ../scripts/diagnostics/rebuild_quotes.py` with the intended database URL configured for a dry run. The optional `--apply` inserts missing keys from surviving public responses, skips ambiguous stale evidence and leaves existing candidates untouched.
+
 ## Reuse and refresh
 
 Nearby searches use the same fixed H3 viewport centre and bucketed radius for GasBuddy,

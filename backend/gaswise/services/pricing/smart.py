@@ -34,9 +34,10 @@ from gaswise.infrastructure.observability import current
 from gaswise.infrastructure.provider_runtime.gate import SourceGate
 from gaswise.services.pricing.discovery import acquire
 from gaswise.services.pricing.progressive import ProgressiveSearchManager
+from gaswise.services.pricing.quote_projection import compare_shadow, read_candidates
 from gaswise.services.pricing.regional import address_region, benchmarks, match_benchmark
 from gaswise.services.pricing.search import SearchService
-from gaswise.services.pricing.shared_cache import cache_observations
+from gaswise.services.pricing.shared_cache import cache_observations, store_call
 from gaswise.services.pricing.signer import SnapshotSigner
 from gaswise.services.pricing.source_merge import Collection, merge_sources
 from gaswise.services.pricing.station_comparison import add_station, retain_comparisons, search_stations
@@ -204,6 +205,8 @@ class SmartService:
         routes_done = perf_counter()
         signature = self.sign(snapshot)
         ranking = await self.rank(snapshot, search) if query.calculate_routes else None
+        if getattr(self.shared_cache, "shadow", False) and self.demo is None:
+            await compare_shadow(self.shared_cache.quote_reader, snapshot, ranking, self.rank)
         timings_ms = {
             "discovery": round((discovery_done - started) * 1000, 1),
             "routes_and_averages": round((routes_done - discovery_done) * 1000, 1),
@@ -226,7 +229,11 @@ class SmartService:
             c.stations = tag_top_tier(c.stations, self.top_tier.index)
         if self.shared_cache is None:
             return
-        await self.shared_cache.observe(c.stations)
+        if (self.demo is None and getattr(self.shared_cache, "quote_reader", None) is not None
+                and not self.shared_cache.shadow):
+            c.stations = await store_call(read_candidates(self.shared_cache, c.stations))
+        else:
+            await self.shared_cache.observe(c.stations)
         if not hasattr(self.shared_cache, "payment_history"):
             return
         try:

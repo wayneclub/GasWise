@@ -1,12 +1,21 @@
 # Smart search without repeated provider calls
 
-> Status: current. Last updated: 2026-12-13.
+> Status: current. Last updated: 2026-12-15.
 
 Optional `vehicle_id` selects an EPA vehicle baseline without manual MPG or tank
 records. The server resolves the vehicle before price acquisition and signs it into
 `snapshot.vehicle`; reranking reuses it with zero catalog calls. `options.mpg:null`
 restores the EPA baseline after an explicit MPG override. Vehicle ID changes require
 a new search. See [vehicle API](../vehicles/vehicle-fuel-baseline.md).
+
+With shared PostgreSQL, smart search defaults to the cached source observations.
+Setting `GASWISE_QUOTES_SHADOW=1` compares the latest stored observations and
+ranking on the same routes while serving the original result. The comparison
+logs only difference categories and duration. `GASWISE_QUOTES_READ_MODEL=1`
+takes precedence and serves the latest eligible quote for each discovered
+source, station, grade, payment type and purchase condition. It preserves the
+original discovery area and inventory. Reranking continues to use the signed
+snapshot. Both options default off and have no effect on demo searches.
 
 Authenticated POST endpoints under `/v1/smart/*` separate acquisition, routing, arithmetic, and progressive updates:
 

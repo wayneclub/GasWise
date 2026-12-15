@@ -10,6 +10,7 @@ from gaswise.app.runtime import ProviderOverrides, Services
 from gaswise.app.settings import Settings
 from gaswise.infrastructure.provider_runtime.budget import RequestBudget
 from gaswise.infrastructure.provider_runtime.egress import PooledGasBuddySession, PooledHTTPClient
+from gaswise.modules.pricing.adapters.latest import LatestQuotes
 from gaswise.providers.gasbuddy.feed import GasBuddyFeedProvider
 from gaswise.providers.gasbuddy.http_session import GasBuddyHTTPSession
 from gaswise.providers.gasbuddy.web import GasBuddyWebProvider
@@ -273,7 +274,11 @@ async def build_services(settings: Settings, overrides: ProviderOverrides):
             if isinstance(vehicles, VehicleProvider):
                 vehicles.persistent_cache = store
                 run_in_background(stack, warm_popular_vehicle_records(vehicles))
-            shared_cache = SharedPricingCache(store, settings.pricing_cache_fresh_seconds)
+            shared_cache = SharedPricingCache(
+                store, settings.pricing_cache_fresh_seconds,
+                quote_reader=LatestQuotes(store.pool) if settings.quotes_read_model or settings.quotes_shadow else None,
+                shadow=settings.quotes_shadow and not settings.quotes_read_model,
+            )
             stack.push_async_callback(shared_cache.close)
             budget = await configure_budget(settings, store)
             for budgeted in (price_worker, maps_web, website_router, waze):

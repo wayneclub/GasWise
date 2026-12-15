@@ -77,7 +77,9 @@ class AlertRepository:
                        COALESCE(CASE WHEN n.expires_at>now() THEN n.state END,'unknown') AS need_state,
                        COALESCE(CASE WHEN n.expires_at>now() THEN n.confidence END,'low') AS need_confidence,
                        EXISTS(SELECT 1 FROM gaswise.quote_history conflict
-                           WHERE w.canonical_id IS NOT NULL AND conflict.canonical_id=w.canonical_id
+                           LEFT JOIN gaswise.station_aliases ca ON ca.alias_id=conflict.canonical_id
+                           WHERE w.canonical_id IS NOT NULL AND
+                             COALESCE(ca.canonical_id,conflict.canonical_id)=COALESCE(wa.canonical_id,w.canonical_id)
                              AND conflict.source<>w.source AND conflict.fuel_type=w.fuel_type
                              AND conflict.payment_type=w.payment_type
                              AND conflict.purchase_condition=w.purchase_condition
@@ -87,6 +89,7 @@ class AlertRepository:
                        ) AS source_conflict
                 FROM gaswise.alert_watches w
                 JOIN gaswise.alert_installations i ON i.id=w.installation_id
+                LEFT JOIN gaswise.station_aliases wa ON wa.alias_id=w.canonical_id
                 LEFT JOIN gaswise.alert_need_state n ON n.installation_id=i.id
                 JOIN LATERAL (SELECT observation_key,price_per_gallon,reported_at,first_seen_at
                     FROM gaswise.quote_history h WHERE h.source=w.source AND h.station_id=w.station_id

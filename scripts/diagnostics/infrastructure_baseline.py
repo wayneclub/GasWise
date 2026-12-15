@@ -22,6 +22,7 @@ from gaswise.contracts.smart import RankOptions, SmartRerank, SmartSearch
 from gaswise.domain.ports import ProviderUnavailableError
 from gaswise.domain.pricing.collection_bases import BASES
 from gaswise.infrastructure.observability import measure
+from gaswise.modules.pricing.adapters.latest import LatestQuotes
 from gaswise.providers.storage.postgres import PostgresPricingCache
 from gaswise.services.pricing.base_collection import BaseCollection
 from gaswise.services.pricing.shared_cache import SharedPricingCache
@@ -98,7 +99,8 @@ async def benchmark(store, args):
         "maps_web": MapsInventory(), "gasbuddy": RawGasBuddy(), "waze": WazeQuotes(),
         "router": CountingProvider(),
     }.items()}
-    cache = SharedPricingCache(store)
+    cache = SharedPricingCache(store, quote_reader=LatestQuotes(pool) if args.quotes != "off" else None,
+                               shadow=args.quotes == "shadow")
     service = SmartService(b"benchmark", "prices_only", shared_cache=cache, **providers)
     query = SmartSearch(origin=ORIGIN, calculate_routes=True, allow_unknown_payment=True, mpg="25")
     areas = [query.model_copy(update={"origin": Point(lat=34, lng=-118 + i * .015)})
@@ -173,6 +175,7 @@ async def benchmark(store, args):
 
 async def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--quotes", choices=["off", "shadow", "on"], default="off")
     parser.add_argument("--runs", type=int, default=20)
     parser.add_argument("--delay-ms", type=int, default=20)
     parser.add_argument("--concurrency", type=int, default=4)

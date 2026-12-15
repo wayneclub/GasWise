@@ -21,6 +21,7 @@ from gaswise.domain.pricing.cache_policy import prune_quotes
 from gaswise.domain.pricing.cache_port import PricingCacheStore
 from gaswise.domain.pricing.collection_errors import safe_failure_code
 from gaswise.infrastructure.observability import cache_event, current, job, measure, provider_call
+from gaswise.services.pricing.quote_projection import QuoteReader
 
 CODECS = {"gasbuddy": GasBuddyPrices, "maps": MapsWebPrices, "waze": TypeAdapter(list[Station])}
 logger = logging.getLogger(__name__)
@@ -49,7 +50,10 @@ async def store_call[T](operation: Awaitable[T]) -> T:
 
 
 class SharedPricingCache:
-    def __init__(self, store: PricingCacheStore, fresh_seconds=900):
+    def __init__(self, store: PricingCacheStore, fresh_seconds=900, *,
+                 quote_reader: QuoteReader | None = None, shadow=False):
+        self.quote_reader = quote_reader
+        self.shadow = shadow
         self.store, self.fresh_seconds = store, fresh_seconds
         self.tasks = set()
         self.closed = False

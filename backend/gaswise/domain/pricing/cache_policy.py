@@ -1,5 +1,7 @@
 """Retention policy for public provider responses, independent of storage."""
 
+import hashlib
+import json
 from datetime import UTC, datetime, timedelta
 
 PRICE_LISTS = ("prices", "stations", "all_prices")
@@ -36,3 +38,9 @@ def public_quotes(payload):
         return payload
     # all_prices may repeat stations; the database's quote key deduplicates them.
     return [quote for key in PRICE_LISTS for quote in payload.get(key, [])]
+
+
+def observation_key(key, price, reported, fetched):
+    """Unknown-time prices share a daily bucket. Re-fetching a report preserves its identity."""
+    identity = (*key, str(price), reported.isoformat() if reported else fetched.date().isoformat())
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()

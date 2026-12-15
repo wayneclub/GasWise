@@ -49,6 +49,15 @@ async def test_concurrent_install_and_previous_image(pool):
     assert await versions(pool) == expected
 
 
+async def test_alias_expansion_remains_compatible_with_previous_runner(pool):
+    previous = migration_files()[:2]
+    await migrate(pool, previous)
+    await migrate(pool)
+    await pool.execute("INSERT INTO gaswise.station_aliases(alias_id,canonical_id) VALUES ('old','new')")
+    await migrate(pool, previous)
+    assert await pool.fetchval("SELECT canonical_id FROM gaswise.station_aliases WHERE alias_id='old'") == "new"
+
+
 async def test_adopt_once_across_batches(pool):
     await pool.execute(LEGACY)
     await pool.execute("""

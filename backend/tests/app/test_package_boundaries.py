@@ -101,6 +101,9 @@ PUBLIC_EDGES = {
 LEGACY = {"api", "services", "providers", "domain"}
 # Remove each bridge when its policy or legacy import path moves.
 LEGACY_EXCEPTIONS = {
+    ("providers.storage.pricing", "modules.pricing.adapters.pricing.PricingRepository"),
+    *(("providers.storage.inventory", f"modules.stations.adapters.inventory.{name}")
+      for name in ("StationInventory", "station_attributes", "station_checked_at", "station_metadata")),
     ("infrastructure.provider_runtime.postgres", "domain.pricing.background_policy.optional_allowance"),
     ("infrastructure.provider_runtime.postgres", "domain.pricing.cache_policy.prune_quotes"),
     ("infrastructure.provider_runtime.postgres", "domain.pricing.cache_port.CachedQuery"),
@@ -111,11 +114,11 @@ LEGACY_EXCEPTIONS = {
 def allowed_edge(source: str, target: str) -> bool:
     root, owner, layer, surface, *_ = (source + "....").split(".")
     dest, peer, section, name, *_ = (target + "....").split(".")
-    if root == "app":
+    if root == "app" or (source, target) in LEGACY_EXCEPTIONS:
         return True
     if root in {"infrastructure", "shared", "workflows", "modules"}:
         if dest in LEGACY:
-            return (source, target) in LEGACY_EXCEPTIONS
+            return False
         if dest in {"app", "main"}:
             return False
         if root != "workflows" and dest == "workflows":
