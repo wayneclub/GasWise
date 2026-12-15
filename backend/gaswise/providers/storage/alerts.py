@@ -109,7 +109,8 @@ class AlertRepository:
             """, watch_id, owner)
             if candidate is None:
                 await connection.execute("""UPDATE gaswise.alert_watches SET lease_owner=NULL,
-                    lease_until=NULL,last_evaluated_observation=$3 WHERE id=$1 AND lease_owner=$2""",
+                    lease_until=NULL,last_evaluated_observation=$3
+                    WHERE id=$1 AND lease_owner=$2 AND lease_until > clock_timestamp()""",
                     watch_id, owner, row["observation_key"])
                 return None
             return dict(candidate)
@@ -119,7 +120,8 @@ class AlertRepository:
             watch = await connection.fetchrow("""UPDATE gaswise.alert_watches SET
                 last_evaluated_observation=$3,lease_owner=NULL,lease_until=NULL,
                 last_alert_at=CASE WHEN $4::jsonb IS NOT NULL THEN now() ELSE last_alert_at END
-                WHERE id=$1 AND lease_owner=$2 RETURNING installation_id,last_alert_at""",
+                WHERE id=$1 AND lease_owner=$2 AND lease_until > clock_timestamp()
+                RETURNING installation_id,last_alert_at""",
                 watch_id, owner, observation_key, json.dumps(payload) if payload else None)
             if watch is None or payload is None:
                 return False
@@ -155,7 +157,8 @@ class AlertRepository:
 
     async def release_alert_candidate(self, watch_id, owner):
         await self.pool.execute("""UPDATE gaswise.alert_watches SET lease_owner=NULL,
-            lease_until=now()+interval '1 minute' WHERE id=$1 AND lease_owner=$2""", watch_id, owner)
+            lease_until=now()+interval '1 minute'
+            WHERE id=$1 AND lease_owner=$2 AND lease_until > clock_timestamp()""", watch_id, owner)
 
     async def update_alert_need(self, installation_id, token_hash, state, confidence, expires_at):
         result = await self.pool.execute("""
@@ -218,17 +221,23 @@ class AlertRepository:
 
     async def finish_alert_notice(self, notice_id, owner, retry=False, permanent=False):
         if permanent:
-            await self.pool.execute("""DELETE FROM gaswise.alert_installations i USING gaswise.alert_outbox o
-                WHERE o.id=$1 AND o.lease_owner=$2 AND i.id=o.installation_id""", notice_id, owner)
+            # Lock the notice before invalidating the entire installation.
+            await self.pool.execute("""
+                DELETE FROM gaswise.alert_installations WHERE id=(
+                    SELECT installation_id FROM gaswise.alert_outbox
+                    WHERE id=$1 AND lease_owner=$2 AND lease_until > clock_timestamp() FOR UPDATE
+                )
+            """, notice_id, owner)
             return
         if retry:
             await self.pool.execute("""UPDATE gaswise.alert_outbox SET lease_owner=NULL,lease_until=NULL,
                 next_try=now()+LEAST(3600,30*power(2,LEAST(attempts,7)))*interval '1 second',
-                last_error='delivery_deferred' WHERE id=$1 AND lease_owner=$2""", notice_id, owner)
+                last_error='delivery_deferred'
+                WHERE id=$1 AND lease_owner=$2 AND lease_until > clock_timestamp()""", notice_id, owner)
         else:
             await self.pool.execute("""UPDATE gaswise.alert_outbox SET sent_at=now(),lease_owner=NULL,
-                lease_until=NULL,last_error=$3 WHERE id=$1 AND lease_owner=$2""",
-                notice_id, owner, "endpoint_gone" if permanent else None)
+                lease_until=NULL,last_error=NULL
+                WHERE id=$1 AND lease_owner=$2 AND lease_until > clock_timestamp()""", notice_id, owner)
 
     async def cleanup(self):
         await self.pool.execute("DELETE FROM gaswise.alert_installations WHERE confirmed_at < now() - interval '180 days'")

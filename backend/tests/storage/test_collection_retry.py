@@ -40,7 +40,7 @@ async def test_durable_failure_backoff_updates_schedule_and_journal_together(sou
     events.pool = type('Pool', (), {'acquire': lambda self: Scope(connection)})()
     events._append_collection_run = AsyncMock(return_value=('failure', code))
     assert await events.finish_collection_attempt('test', 'owner', 3600, 'collection_failed', 0, 0,
-                                                {'failure_code': code})
+                                                {'failure_code': code}, generation=1)
     retry_at = events._append_collection_run.call_args.args[7]
     assert (retry_at - now).total_seconds() == expected
     update = connection.execute.call_args.args
@@ -66,7 +66,7 @@ async def test_checked_hotspot_target_without_new_daily_price_waits_for_next_la_
     events = CollectionEvents()
     events.pool = type('Pool', (), {'acquire': lambda self: Scope(connection)})()
     events._append_collection_run = AsyncMock(return_value=('deferred', 'coverage_missing'))
-    assert await events.finish_collection_attempt(job['id'], 'owner', 3600, 'coverage_missing', 7, 5)
+    assert await events.finish_collection_attempt(job['id'], 'owner', 3600, 'coverage_missing', 7, 5, generation=1)
     assert events._append_collection_run.call_args.args[7] == expected
     assert connection.execute.call_args.args[3] == expected
 
@@ -82,7 +82,7 @@ async def test_coverage_missing_journal_keeps_fetched_quote_counts():
     events = CollectionEvents()
     events.pool = type('Pool', (), {'acquire': lambda self: Scope(connection)})()
     assert await events.finish_collection_attempt(job['id'], 'owner', 3600, 'coverage_missing', 7, 5,
-                                                {'http_requests': 1, 'priced_count': 5})
+                                                {'http_requests': 1, 'priced_count': 5}, generation=1)
     insert = connection.fetchval.call_args.args
     assert insert[7:9] == ('deferred', 'coverage_missing')
     assert insert[13:15] == (7, 5)
@@ -103,7 +103,7 @@ async def test_time_aware_next_due_shifts_overnight_target_to_morning():
     events.pool = type('Pool', (), {'acquire': lambda self: Scope(connection)})()
     events._append_collection_run = AsyncMock(return_value=('success', None))
 
-    assert await events.finish_collection_attempt(job['id'], 'owner', 86400, None, 10, 8)
+    assert await events.finish_collection_attempt(job['id'], 'owner', 86400, None, 10, 8, generation=1)
     retry_at = events._append_collection_run.call_args.args[7]
     local_due = retry_at.astimezone(local_tz)
     assert local_due.hour == 5 and local_due.minute == 30
@@ -122,7 +122,7 @@ async def test_cross_source_cascade_accelerates_peer_sources_on_gasbuddy_failure
     events._append_collection_run = AsyncMock(return_value=('failure', 'gasbuddy_http_unavailable'))
 
     assert await events.finish_collection_attempt(job['id'], 'owner', 3600, 'collection_failed', 0, 0,
-                                                {'failure_code': 'gasbuddy_http_unavailable'})
+                                                {'failure_code': 'gasbuddy_http_unavailable'}, generation=1)
     # Verify the cascade UPDATE query was called for peer sources in the same base ('sd')
     calls = [call.args[0] for call in connection.execute.call_args_list]
     cascade_sql = next((sql for sql in calls if "UPDATE gaswise.base_collection_jobs" in sql and "SET next_due = LEAST" in sql), None)

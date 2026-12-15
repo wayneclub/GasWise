@@ -133,7 +133,7 @@ Specified in [frontend.md](frontend.md).
 | ID | Decision | Default until decided | Owner |
 | --- | --- | --- | --- |
 | D1 | `quote_history` retention beyond 90 days | 90 days | Product owner |
-| D2 | Coarsen `warm_queries.raw_key` coordinates | Investigate in V2-04b | Owner + V2-04b |
+| D2 | Public demand privacy | Resolution-7 H3 cells with bounded options | Owner + V2-04b |
 | D3 | Station canonical-id change handling | Alias table, resolve on read | V2-03 |
 | D4 | Circuit breaker / coalescing across processes | Per process, bounded by DB budget | V2-07 |
 | D5 | Progressive search session across instances | Single API instance | Owner before any multi-instance deploy |
@@ -193,7 +193,7 @@ Standard gate per package: `npm run preflight` and `npm run docs:check`; plus th
 | V2-02 | Typed repositories, unit of work, migration runner | 01 | done |
 | V2-03 | Stations and pricing pipeline (`quotes` read path behind flag, aliases) | 02, 00b | done (default off) |
 | V2-04a | Provider runtime consolidation | 02 | done |
-| V2-04b | Acquisition module, lease fencing, decouple from `SmartService` | 04a | todo |
+| V2-04b | Acquisition module, lease fencing, decouple from `SmartService` | 04a | done |
 | V2-05 | Search workflow, trips, recommendation, recompute rules | 03, 04b | todo |
 | V2-06 | Vehicles, parts, alerts modules; signing-key rotation | 02 | todo |
 | V2-07 | Runtime roles and cross-process tests | 04b, 00b | todo |
@@ -212,7 +212,7 @@ Standard gate per package: `npm run preflight` and `npm run docs:check`; plus th
 
 **V2-04a** — Move `SourceGate`, breakers, budgets, egress and `query_cache` access into `infrastructure/provider_runtime` with an `execute(source, purpose, call)` port; capability ports registered in `app/`. No behavior change. Done when: budget/breaker/egress tests pass unchanged.
 
-**V2-04b** — Acquisition module; workers depend on acquisition ports, not `SmartService` (P3); delete `HotQueryRefresh`, rename internal `hot_refresh` → `demand_refresh` (keep `/hot-refresh` path); `lease_generation` fencing (expand migration); investigate D2. Done when: stale-owner-finish test fails before and passes after; no import of smart workflow from acquisition.
+**V2-04b** — Acquisition module; workers depend on acquisition ports, not `SmartService` (P3); delete `HotQueryRefresh`, rename internal `hot_refresh` → `demand_refresh` (keep `/v1/sources/refresh-status` path); `lease_generation` fencing (expand migration); investigate D2. Done when: stale-owner-finish test fails before and passes after; no import of smart workflow from acquisition.
 
 **V2-05** — `workflows/smart_search` with runtime.md §4 stages; one vehicle/fuel resolver and route evaluator for both search paths (P8); rerank returns `acquisition_needed` instead of silently reusing (P15, intended change); progressive `cancelled` state and supersede. Done when: goldens equal except listed changes; rerank target met; SSE/progressive events backward compatible.
 
@@ -254,7 +254,7 @@ Any agent (Claude, Codex, Cursor, Antigravity) MAY resume from this file and its
 ## Handover
 
 - Branch: `main`. Base commit: `5015bfa`. Latest V2 commit: see `git log -- docs/proposals/architecture-v2`.
-- Current state: **V2-00 through V2-04a complete**. Provider capability ports and runtime are wired.
+- Current state: **V2-00 through V2-04b complete**. Provider capability ports and runtime are wired.
 - V2-00 results:
   - Goldens: `backend/tests/golden/` (16 tests). Regenerate only for an intended change: `GASWISE_UPDATE_GOLDEN=1 uv run pytest tests/golden`. Smart goldens mask timestamps; domain goldens use a fixed clock. No fixture reaches decision `robust`.
   - Baseline: `cd backend && uv run python ../scripts/diagnostics/architecture_baseline.py --runs 50`.
@@ -277,4 +277,6 @@ Any agent (Claude, Codex, Cursor, Antigravity) MAY resume from this file and its
 - V2-04a resource review (source inspection): gate TTL/LRU capacities 256/64/16, vehicle cache 128 and geocoder 32. Cache copies isolate consumers. Shared reads still prune twice, cleanup can retain many changed blobs, and seed reads load all cached responses. Measure before changing retention or copy semantics. GasBuddy foreground/background sessions are separate and expire when idle. Browser contexts close per operation or session expiry, Chromium remains resident until shutdown. Runtime memory has not been measured.
 - V2-03 local acceptance with the V2-00b workload and `--quotes off`, `on`, `shadow` in separate databases. Warm P95 18.36 → 16.12 ms (baseline 17.71), median SQL calls 10 → 7, zero provider loads. Warm with collection 21.07 → 18.86 ms (+17% vs enabled idle, still above the 10% target). Cold 87.30 → 93.23 ms. Different-area batch 139.34 → 152.91 ms. Rerank 200 P95 31.57 ms enabled with no SQL or provider loads. Small synthetic samples vary. Recheck contention and cold latency before rollout.
 - Shadow recorded 145 equal comparisons and 96 timestamp-only differences across 241 comparisons. No station, source, price, terms or ranking differences in this fixture. Both switches remain off by default. Production validation and owner approval for the migration deployment remain outstanding.
-- Next action: V2-04b acquisition, lease fencing and demand privacy. Review pending data and runtime proposal edits before changing those contracts.
+- V2-04b chose H3 resolution 7 for public demand. At the synthetic fixture origin the cell expanded from 0.824 to 5.765 km². Sparse coverage stayed at 100% with one call and 11 stations. Dense coverage stayed at 20.963% with 20 calls and 228 → 230 stations. The fixed 85-base plan retains 340 jobs and 2,125 reserved requests. The maximum padded radius increased from 20.6 to 21.6 km.
+- V2-04b local 20-batch PostgreSQL benchmark, default quote path: warm P95 18.79 ms with zero provider calls, concurrent collection 20.75 ms (+10.4%, above the 10% target), cold 82.33 ms, rerank 200 candidates 51.39 ms. Production coverage and latency remain unverified. Review the [queue migration](../../architecture/caching/shared-pricing-cache.md#persistent-demand-driven-warming) before owner-approved deployment.
+- Next action: V2-05 search workflow, trip and recommendation boundaries. Review pending runtime and data decisions before implementation.

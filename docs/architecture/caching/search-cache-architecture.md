@@ -1,6 +1,6 @@
 # GasWise search and storage architecture
 
-> Status: current. Last updated: 2026-12-13.
+> Status: current. Last updated: 2026-12-15.
 
 The recommended implementation combines shared public observations, private
 client-held search snapshots, and independently expiring route results. PostgreSQL
@@ -47,7 +47,8 @@ until precise routing is requested or the bounded route shortlist is renewed.
 
 ## Geography and coverage
 
-The primary viewport uses a fixed H3 resolution-8 centre. Radius is rounded to a
+Primary viewports for foreground search and fixed bases share an H3 resolution-7 centre.
+Radii above 45 km and latitudes beyond ±84° retain the input centre and are excluded from demand warming. Radius is rounded to a
 500-metre bucket and enlarged by a fixed margin sufficient for the cell boundary.
 Caller-specific displacement never enters the upstream query radius/cache key.
 Maps expansion uses existing H3 query points and radius steps. The personal origin

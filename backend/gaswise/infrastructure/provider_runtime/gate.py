@@ -21,7 +21,7 @@ class SourceGate(ProviderExecution):
     def __init__(self, shared_cache=None):
         self.shared_cache = shared_cache
         # Optional demand observer for background refresh of popular queries.
-        self.hot_refresh = None
+        self.demand_refresh = None
         self.inflight = {}
         self.waiters = {}
         # Maps discovery runs one whole-area request and then waves of nearest
@@ -57,8 +57,8 @@ class SourceGate(ProviderExecution):
             async def shared_operation():
                 return await self.execute(source, acquisition_purpose.get(), operation)
 
-            if self.hot_refresh is not None:
-                await self.hot_refresh.observe(source, key, shared_operation)
+            if self.demand_refresh is not None:
+                await self.demand_refresh.observe(source, key)
             return await self.shared_cache.get(source, key, shared_operation)
         # Keys are digests: exact origin/query identity without plaintext coordinates.
         key = "cache:" + hashlib.sha256(key.encode()).hexdigest()

@@ -12,11 +12,13 @@ async def main():
     job = 'diagnostic_canary_' + uuid.uuid4().hex
     try:
         await store.pool.execute("""INSERT INTO gaswise.base_collection_jobs
-            (id,base,source,fuel,descriptor,lease_owner) VALUES($1,'canary','canary','regular','{}','owner')""", job)
-        await store.record_base_failure_diagnostic(job, 'other_owner', 'gasbuddy_http_schema_changed')
+            (id,base,source,fuel,descriptor) VALUES($1,'canary',$1,'regular','{}')""", job)
+        claimed, generation = await store.claim_base_job('owner', [job])
+        assert claimed == job
+        await store.record_base_failure_diagnostic(job, 'other_owner', 'gasbuddy_http_schema_changed', generation=generation)
         assert await store.pool.fetchval('SELECT last_failure_code FROM gaswise.base_collection_jobs WHERE id=$1', job) is None
-        await store.record_base_failure_diagnostic(job, 'owner', 'gasbuddy_http_schema_changed')
-        await store.finish_base_job(job, 'owner', 86400, None, 1, 1)
+        await store.record_base_failure_diagnostic(job, 'owner', 'gasbuddy_http_schema_changed', generation=generation)
+        assert await store.finish_base_job(job, 'owner', 86400, None, 1, 1, generation=generation)
         row = await store.pool.fetchrow('SELECT last_failure_code,last_failure_at,last_error FROM gaswise.base_collection_jobs WHERE id=$1', job)
         assert row['last_failure_code'] == 'gasbuddy_http_schema_changed'
         assert row['last_failure_at'] is not None and row['last_error'] is None

@@ -1,10 +1,10 @@
 """Shared response cache and provider request limits repository."""
 import json
 
-from gaswise.domain.pricing.background_policy import optional_allowance
 from gaswise.domain.pricing.cache_policy import prune_quotes
 from gaswise.domain.pricing.cache_port import CachedQuery
 from gaswise.domain.pricing.daily_ramp import reviewed_limit
+from gaswise.shared.background_policy import optional_allowance
 from gaswise.shared.errors import ProviderError
 
 
@@ -40,20 +40,20 @@ class ProviderRuntimeRepository:
     async def fail(self, key, owner, reason):
         await self.pool.execute("""
             UPDATE gaswise.query_cache SET failure_code=$3,failure_until=now()+interval '30 seconds'
-            WHERE key=$1 AND lease_owner=$2
+            WHERE key=$1 AND lease_owner=$2 AND lease_until > clock_timestamp()
         """, key, owner, reason)
 
     async def renew(self, key, owner):
         renewed = await self.pool.fetchval("""
             UPDATE gaswise.query_cache SET lease_until=now()+interval '120 seconds'
-            WHERE key=$1 AND lease_owner=$2 AND lease_until > now() RETURNING key
+            WHERE key=$1 AND lease_owner=$2 AND lease_until > clock_timestamp() RETURNING key
         """,key,owner)
         return renewed is not None
 
     async def release(self, key, owner):
         await self.pool.execute("""
             UPDATE gaswise.query_cache SET lease_owner=NULL, lease_until=now() + interval '30 seconds'
-            WHERE key=$1 AND lease_owner=$2
+            WHERE key=$1 AND lease_owner=$2 AND lease_until > clock_timestamp()
         """, key, owner)
 
     async def save_response(self, connection, key, owner, payload, fresh_seconds):
@@ -62,7 +62,7 @@ class ProviderRuntimeRepository:
             fresh_until=now() + $4 * interval '1 second',
             stale_until=now() + interval '1 hour', lease_owner=NULL, lease_until=NULL,
             failure_code=NULL,failure_until=NULL
-            WHERE key=$1 AND lease_owner=$2 AND lease_until > now() RETURNING fetched_at
+            WHERE key=$1 AND lease_owner=$2 AND lease_until > clock_timestamp() RETURNING fetched_at
         """, key, owner, json.dumps(payload), fresh_seconds)
 
     async def inventory_seed_rows(self, connection):

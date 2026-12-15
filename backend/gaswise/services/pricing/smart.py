@@ -94,7 +94,6 @@ class SmartService:
         self.vehicles = vehicles
         self.top_tier = top_tier
         self.aaa = aaa
-        self.base_collection = None
         if gate is not None and shared_cache is not None:
             raise ValueError("Pass the shared cache through the injected gate")
         self.gate = gate if gate is not None else SourceGate(shared_cache)
@@ -109,14 +108,6 @@ class SmartService:
     @shared_cache.setter
     def shared_cache(self, value):
         self.gate.shared_cache = value
-
-    @property
-    def hot_refresh(self):
-        return self.gate.hot_refresh
-
-    @hot_refresh.setter
-    def hot_refresh(self, value):
-        self.gate.hot_refresh = value
 
     def sign(self, snapshot):
         return self.signer.sign(snapshot)

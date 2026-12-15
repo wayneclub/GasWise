@@ -32,7 +32,7 @@ The table definitions ship in `gaswise/providers/storage/schema.sql`:
 - `quotes`: separate source/station/fuel/payment/membership/octane conditions,
   original reported/fetched times, and price expiration.
 - `source_limits`: shared per-source minute budgets and rejection cooldown.
-- `warm_queries`: public provider viewport queries, last foreground demand,
+- `warm_cells` (migration 0005): public geographic cells, last foreground demand,
   fourteen-day expiry, next due time and a cross-worker job lease.
 
 ## Candidate reads and recovery
@@ -107,18 +107,22 @@ The integrated personal-search, price-refresh and route-reuse design is in
 ## Persistent demand-driven warming
 
 `GASWISE_HOT_PRICING_REFRESH_ENABLED=true` enables warming (default false).
-Live mode and shared PostgreSQL are required. The first foreground use registers
-each bounded public provider query in `gaswise.warm_queries`, even when its
-response has no stations. It reuses the same provider cache key and query options,
-without city-wide scans, personal routes or visitor identifiers.
+Live mode and shared PostgreSQL are required. Foreground discovery registers a
+resolution-7 H3 cell, rounded radius, grade and bounded provider options in
+`warm_cells`. A registration requires an exact match between the rebuilt query
+and the foreground cache key. Address lookups, unsnapped locations and finer
+tiles stay out of this queue. A worker rebuilds the provider request and checks
+its digest and cost before use. No route endpoints or raw query JSON are stored
+in the queue. The geographic unit still identifies an approximate area.
 
-Every foreground use renews `last_requested_at` and `expires_at` to fourteen days
-from that request. Background reads, refresh successes and retries never renew
-demand. At expiry, the scheduler immediately stops claiming that query; hourly
-maintenance removes expired registrations when no lease remains. A later
-foreground request registers it again. Registrations and due dates survive
-service restarts. `GASWISE_HOT_PRICING_REFRESH_MAX_QUERIES` is retained only for
-legacy environment compatibility; it no longer drops new towns at a memory cap.
+Migration 0005 clears legacy `warm_queries` registrations, leaving the table for
+rollback. New foreground traffic repopulates demand. Price history and cached
+responses are retained. Maintenance removes old-image registrations once their
+leases expire. Avoid running the old and new schedulers concurrently.
+
+Only foreground observations renew the 14-day retention period. A cell becomes
+dormant after 24 hours without demand. Maintenance removes expired registrations
+after lease expiry. Restarts preserve due times and demand.
 
 The scheduler checks once per minute and considers at most one acquisition per
 tick, oldest due first. `GASWISE_HOT_PRICING_REFRESH_INTERVAL_SECONDS` sets the
@@ -128,7 +132,14 @@ that interval. Provider failures back off up to six hours. Shared source budgets
 and cooldowns can defer work; registration is not a promise of fixed refresh
 frequency or complete geographic coverage.
 
-A five-minute database job lease prevents duplicate claims across workers.
+Migrations 0004 and 0005 add monotonically increasing claim generations to
+base, patrol and demand jobs. Completion requires the current generation, owner
+and a live lease. Base completion rolls back its entire journal and notification
+transaction if the lease expires during the write. Cache failures and notification
+updates also require live ownership. External delivery can still repeat if a
+worker exits after sending and before acknowledging.
+
+Demand jobs hold a five-minute lease.
 Each background acquisition has a three-minute deadline and also uses the shared
 cache's renewable source lease. Shutdown releases the job for retry without
 extending its demand expiry. Completed refreshes preserve original price report
@@ -147,9 +158,7 @@ These hard caps apply at each outgoing request, not just at query start; a query
 can stop partway through pagination. Background acquisition uses identical cache
 leases and source slots, and cannot bypass freshness or rejection cooldowns.
 Counters include attempts before network I/O, so network failure does not restore
-spent allowance. Foreground retains the original total budget. Demand-driven
-stale revalidation remains part of foreground acquisition; the extra allowance
-applies to proactive scheduled work.
+spent allowance. Foreground retains the original total budget. Stale revalidation and scheduled demand warming share the optional background allowance.
 
 Authenticated `GET /v1/sources/refresh-status` reports demand registry sizes,
 source usage, cooldowns, backoff and completed loads. It exposes no query keys,
@@ -183,7 +192,7 @@ Existing production PostgreSQL tests with isolated temporary source rows verifie
 shared background minute/daily caps and retained foreground capacity. The isolated
 runtime scheduler fixture verified the inherited background request marker and
 that source pressure suppresses acquisition, with zero provider HTTP calls.
-`check_hot_refresh_runtime.py` reproduces that test. No natural scheduled refresh
+Run `uv run python ../scripts/smoke/check_hot_refresh_runtime.py` from backend with `GASWISE_BENCHMARK_DSN` pointing at a loopback PostgreSQL role with CREATEDB to verify the current scheduler in a disposable database. No natural scheduled refresh
 had completed at the time of this check; long-term rejection-rate improvement is
 not established. The first smoke attempt rejected differing observations; the
 version-aware smoke now checks timestamp invariance within the same source-cache

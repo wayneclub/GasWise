@@ -27,7 +27,7 @@ def shared_viewport(point, radius):
     """
     if radius > 45000 or abs(point.lat) > 84:
         return point, radius
-    cell = h3.latlng_to_cell(point.lat, point.lng, 8)
+    cell = h3.latlng_to_cell(point.lat, point.lng, 7)
     latitude, longitude = h3.cell_to_latlng(cell)
     centre = Point(lat=latitude, lng=longitude)
     # Fixed for the whole cell, including points near its boundary; never use caller offset in the key.
@@ -245,7 +245,7 @@ async def discover_waze(service, search, query, waze, radius, waze_metrics, *, i
             break
         latitude, longitude = h3.cell_to_latlng(cell)
         point, local_radius = shared_viewport(Point(lat=latitude, lng=longitude), min(1600, radius))
-        tile = waze.model_copy(update={'origin': point, 'radius_meters': local_radius})
+        tile = waze.model_copy(update={'origin': point, 'radius_meters': float(local_radius)})
         attempts += 1
         try:
             if await fetch(tile) == 0:

@@ -6,21 +6,22 @@ import pytest
 
 from gaswise.contracts.sources import MapsWebPrices
 from gaswise.domain.pricing.acquisition_context import background_acquisition
+from gaswise.infrastructure.provider_runtime.gate import SourceGate
 from gaswise.services.pricing.inventory_patrol import InventoryPatrol
 
 
 def setup():
-    job = dict(source='maps',cell_id='test',radius_meters=800,
+    job = dict(lease_generation=2, source='maps',cell_id='test',radius_meters=800,
                descriptor={'origin':{'lat':34,'lng':-118},'radius_meters':800})
     cache = SimpleNamespace(budget_state=AsyncMock(return_value={'used':0,'background_day_used':0}),
                             store=SimpleNamespace(claim_inventory_patrol=AsyncMock(return_value=job),
-                                                  finish_inventory_patrol=AsyncMock()))
+                                                  finish_inventory_patrol=AsyncMock(return_value=True)))
     async def get(source,key,load,**kwargs):
         assert background_acquisition.get() and kwargs['wait_refresh']
         return await load(),False
     cache.get=get
     provider=SimpleNamespace(prices=AsyncMock(return_value=MapsWebPrices(stations=[],inventory=[],warnings=[])))
-    service=SimpleNamespace(shared_cache=cache,maps_web=provider,gate=SimpleNamespace(source_slots={'maps':asyncio.Semaphore(1)}))
+    service=SimpleNamespace(shared_cache=cache,maps_web=provider,gate=SourceGate(cache))
     return InventoryPatrol(service),cache,provider
 
 

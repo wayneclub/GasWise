@@ -10,6 +10,7 @@ from gaswise.app.runtime import ProviderOverrides, Services
 from gaswise.app.settings import Settings
 from gaswise.infrastructure.provider_runtime.budget import RequestBudget
 from gaswise.infrastructure.provider_runtime.egress import PooledGasBuddySession, PooledHTTPClient
+from gaswise.modules.acquisition.public.types import AcquisitionPorts
 from gaswise.modules.pricing.adapters.latest import LatestQuotes
 from gaswise.providers.gasbuddy.feed import GasBuddyFeedProvider
 from gaswise.providers.gasbuddy.http_session import GasBuddyHTTPSession
@@ -178,12 +179,12 @@ async def configure_budget(settings: Settings, store):
     return budget
 
 
-def base_collection(settings: Settings, smart, shared_cache, budget):
+def base_collection(settings: Settings, ports: AcquisitionPorts, budget):
     """Background acquisition that keeps the shared cache warm. Requires shared PostgreSQL."""
-    if shared_cache is None or settings.mode == "demo":
+    if ports is None or settings.mode == "demo":
         raise ValueError("Fixed base collection requires shared PostgreSQL and live mode")
     return BaseCollection(
-        smart, settings.base_collection_bases, interval=settings.base_collection_interval_seconds,
+        ports, settings.base_collection_bases, interval=settings.base_collection_interval_seconds,
         limits=budget.limits, daily_limit=settings.hot_pricing_refresh_daily_requests,
         egress_lanes=len(settings.pricing_egress_proxies) or 1,
         coverage_strategy=settings.base_collection_coverage_strategy,
@@ -312,13 +313,15 @@ async def build_services(settings: Settings, overrides: ProviderOverrides):
         )
         stack.push_async_callback(smart.close)
 
-        # Background collection.
+        # Workers share the runtime and adapters, without owning a search workflow.
+        ports = AcquisitionPorts(shared_cache, caps.gate, caps.gasbuddy, caps.maps_web, caps.waze) if shared_cache else None
+        bases = demand = None
         if settings.base_collection_enabled:
-            smart.base_collection = base_collection(settings, smart, shared_cache, budget)
-            await smart.base_collection.initialize()
-            run_in_background(stack, smart.base_collection.run())
-            if smart.maps_web is not None:
-                run_in_background(stack, InventoryPatrol(smart, settings.hot_pricing_refresh_daily_requests).run())
+            bases = base_collection(settings, ports, budget)
+            await bases.initialize()
+            run_in_background(stack, bases.run())
+            if caps.maps_web is not None:
+                run_in_background(stack, InventoryPatrol(ports, settings.hot_pricing_refresh_daily_requests).run())
         if settings.collection_telegram_enabled:
             sender = TelegramSender(settings.collection_telegram_bot_token, settings.collection_telegram_chat_id,
                                     settings.collection_telegram_thread_id)
@@ -326,13 +329,14 @@ async def build_services(settings: Settings, overrides: ProviderOverrides):
         if settings.hot_pricing_refresh_enabled:
             if shared_cache is None or settings.mode == "demo":
                 raise ValueError("Hot pricing refresh requires shared PostgreSQL cache and live mode")
-            smart.hot_refresh = DemandQueryRefresh(
-                smart,
+            demand = DemandQueryRefresh(
+                ports,
                 interval=max(settings.hot_pricing_refresh_interval_seconds, settings.pricing_cache_fresh_seconds),
                 limits=budget.limits,
                 daily_limit=settings.hot_pricing_refresh_daily_requests,
             )
-            run_in_background(stack, smart.hot_refresh.run())
+            caps.gate.demand_refresh = demand
+            run_in_background(stack, demand.run())
         yield Services(
             vehicles=caps.vehicles,
             vin=vin,
@@ -351,4 +355,6 @@ async def build_services(settings: Settings, overrides: ProviderOverrides):
             smart=smart,
             top_tier=top_tier,
             alerts=alerts,
+            base_collection=bases,
+            demand_refresh=demand,
         )

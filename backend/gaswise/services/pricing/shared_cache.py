@@ -4,7 +4,6 @@ import asyncio
 import hashlib
 import logging
 import uuid
-from collections.abc import Awaitable
 from contextvars import ContextVar
 from datetime import datetime
 from time import monotonic
@@ -22,6 +21,7 @@ from gaswise.domain.pricing.cache_port import PricingCacheStore
 from gaswise.domain.pricing.collection_errors import safe_failure_code
 from gaswise.infrastructure.observability import cache_event, current, job, measure, provider_call
 from gaswise.services.pricing.quote_projection import QuoteReader
+from gaswise.shared.store import store_call as store_call
 
 CODECS = {"gasbuddy": GasBuddyPrices, "maps": MapsWebPrices, "waze": TypeAdapter(list[Station])}
 logger = logging.getLogger(__name__)
@@ -37,16 +37,6 @@ def record_check(source, fetched_at, state):
         "checked_at": min(previous["checked_at"], fetched_at) if previous else fetched_at,
         "state": "stale" if state == "stale" or previous and previous["state"] == "stale" else "fresh",
     }
-
-
-async def store_call[T](operation: Awaitable[T]) -> T:
-    """Expose provider failures while keeping underlying database diagnostics private."""
-    try:
-        return await operation
-    except ProviderError:
-        raise
-    except Exception:
-        raise ProviderError("shared_pricing_cache_unavailable") from None
 
 
 class SharedPricingCache:

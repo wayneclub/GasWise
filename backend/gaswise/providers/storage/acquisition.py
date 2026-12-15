@@ -103,14 +103,20 @@ class AcquisitionRepository(CollectionEvents, WarmQueries, HotspotCoverage):
                 return None
             if job['lease_owner'] is not None:
                 await self._append_collection_run(connection, dict(job), job['lease_owner'], 'lease_expired')
-            await connection.execute("""UPDATE gaswise.base_collection_jobs SET lease_owner=$2,last_started_at=now(),
-                lease_until=now()+interval '15 minutes' WHERE id=$1""", job["id"], owner)
+            generation = await connection.fetchval("""
+                UPDATE gaswise.base_collection_jobs SET lease_owner=$2,last_started_at=now(),
+                    lease_generation=lease_generation+1,lease_until=now()+interval '15 minutes'
+                WHERE id=$1 RETURNING lease_generation
+            """, job["id"], owner)
             await ProviderRuntimeRepository.reserve_job(connection, job["source"], job["request_reserve"])
-            return job["id"]
+            return job["id"], generation
 
-    async def record_base_failure_diagnostic(self, job_id, owner, code):
-        await self.pool.execute("""UPDATE gaswise.base_collection_jobs SET
-            last_failure_code=$3,last_failure_at=now() WHERE id=$1 AND lease_owner=$2""", job_id, owner, code)
+    async def record_base_failure_diagnostic(self, job_id, owner, code, *, generation):
+        result = await self.pool.execute("""
+            UPDATE gaswise.base_collection_jobs SET last_failure_code=$3,last_failure_at=now()
+            WHERE id=$1 AND lease_owner=$2 AND lease_generation=$4 AND lease_until > clock_timestamp()
+        """, job_id, owner, code, generation)
+        return result == "UPDATE 1"
 
     async def new_collection_canonical_count(self, job_id, station_keys):
         if not station_keys:
@@ -134,8 +140,10 @@ class AcquisitionRepository(CollectionEvents, WarmQueries, HotspotCoverage):
             )
         """, job_id, json.dumps(station_keys))
 
-    async def finish_base_job(self, job_id, owner, delay, error, quotes, stations, info=None):
-        return await self.finish_collection_attempt(job_id, owner, delay, error, quotes, stations, info)
+    async def finish_base_job(self, job_id, owner, delay, error, quotes, stations, info=None, *, generation):
+        return await self.finish_collection_attempt(
+            job_id, owner, delay, error, quotes, stations, info, generation=generation,
+        )
 
     async def base_job_status(self):
         rows = await self.pool.fetch("""SELECT id,base,source,fuel,next_due,last_success,failures,last_error,quote_count,station_count,mandatory,request_reserve,last_failure_code,last_failure_at,schedule_inherited_from,
@@ -166,22 +174,25 @@ class AcquisitionRepository(CollectionEvents, WarmQueries, HotspotCoverage):
 
     async def claim_inventory_patrol(self, owner):
         row = await self.pool.fetchrow("""
-            UPDATE gaswise.discovery_patrol SET lease_owner=$1,lease_until=now()+interval '2 minutes'
+            UPDATE gaswise.discovery_patrol SET lease_owner=$1,lease_until=now()+interval '2 minutes',
+                lease_generation=lease_generation+1
             WHERE (source,cell_id,radius_meters)=(
                 SELECT source,cell_id,radius_meters FROM gaswise.discovery_patrol
                 WHERE next_due<=now() AND last_relevant_at>now()-interval '90 days' AND (lease_until IS NULL OR lease_until<=now())
                 ORDER BY next_due,cell_id LIMIT 1 FOR UPDATE SKIP LOCKED)
-            RETURNING source,cell_id,radius_meters,descriptor
+            RETURNING source,cell_id,radius_meters,descriptor,lease_generation
         """, owner)
         return dict(row) if row else None
 
-    async def finish_inventory_patrol(self, job, owner, success):
-        await self.pool.execute("""
+    async def finish_inventory_patrol(self, job, owner, success, *, generation):
+        result = await self.pool.execute("""
             UPDATE gaswise.discovery_patrol SET lease_owner=NULL,lease_until=NULL,
                 next_due=now()+CASE WHEN $5 THEN interval '24 hours' ELSE interval '15 minutes' END,
                 last_success=CASE WHEN $5 THEN now() ELSE last_success END
             WHERE source=$1 AND cell_id=$2 AND radius_meters=$3 AND lease_owner=$4
-        """, job['source'],job['cell_id'],job['radius_meters'],owner,success)
+              AND lease_generation=$6 AND lease_until > clock_timestamp()
+        """, job['source'], job['cell_id'], job['radius_meters'], owner, success, generation)
+        return result == "UPDATE 1"
 
     async def inventory_patrol_status(self):
         return dict(await self.pool.fetchrow("""
@@ -190,7 +201,10 @@ class AcquisitionRepository(CollectionEvents, WarmQueries, HotspotCoverage):
         """))
 
     async def cleanup(self):
-        await self.pool.execute("""DELETE FROM gaswise.warm_queries WHERE expires_at<=now()
+        # A rollback can repopulate legacy requests after the one-off migration.
+        # Discard them on roll-forward without interrupting a live old-image lease.
+        await self.pool.execute("DELETE FROM gaswise.warm_queries WHERE lease_until IS NULL OR lease_until<=now()")
+        await self.pool.execute("""DELETE FROM gaswise.warm_cells WHERE expires_at<=now()
             AND (lease_until IS NULL OR lease_until<=now())""")
         await self.pool.execute("DELETE FROM gaswise.collection_notifications WHERE created_at < now() - interval '90 days'")
         await self.pool.execute("DELETE FROM gaswise.collection_runs WHERE finished_at < now() - interval '90 days'")

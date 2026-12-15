@@ -65,11 +65,16 @@ async def test_adopt_once_across_batches(pool):
         SELECT lpad(i::text,64,'0'), 'gasbuddy', 'gasbuddy:{"max_pages":4}', now()
         FROM generate_series(1,1001) i
     """)
-    await migrate(pool)
+    await migrate(pool, migration_files()[:3])
     assert await pool.fetchval("SELECT count(*) FROM gaswise.warm_queries WHERE request_cost=5") == 1001
     await pool.execute("UPDATE gaswise.warm_queries SET request_cost=9")
-    await migrate(pool)
+    await migrate(pool, migration_files()[:3])
     assert await pool.fetchval("SELECT min(request_cost) FROM gaswise.warm_queries") == 9
+    await migrate(pool)
+    assert await pool.fetchval("SELECT count(*) FROM gaswise.warm_queries") == 0
+    assert await pool.fetchval("SELECT count(*) FROM gaswise.warm_cells") == 0
+    await migrate(pool, migration_files()[:3])
+    assert await pool.fetchval("SELECT to_regclass('gaswise.warm_queries')") is not None
 
 
 @pytest.mark.parametrize("change", [

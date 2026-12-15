@@ -21,11 +21,15 @@ async def main():
         assert sum(result is not None for result in results) == 1
         state = await store.budget_state(source)
         assert 2150 < state["background_pacing_seconds"] <= 2160
-        pending = next(job for job in ids if job not in results)
+        claimed_ids = {result[0] for result in results if result}
+        pending = next(job for job in ids if job not in claimed_ids)
         await store.pool.execute("UPDATE gaswise.base_collection_jobs SET mandatory=true WHERE id=$1", pending)
-        assert await store.claim_base_job("mandatory", [source]) == pending
+        claimed, generation = await store.claim_base_job("mandatory", [source])
+        assert claimed == pending
         before = await store.budget_state(source)
-        await store.finish_base_job(pending, "mandatory", 60, source + "_background_daily_budget_exhausted", 0, 0)
+        assert await store.finish_base_job(
+            pending, "mandatory", 60, "source_budget_deferred", 0, 0, generation=generation,
+        )
         after = await store.budget_state(source)
         assert before["daily_review_at"] == after["daily_review_at"]
         row = await store.pool.fetchrow("SELECT last_collection_failure_at FROM gaswise.source_limits WHERE source=$1", source)

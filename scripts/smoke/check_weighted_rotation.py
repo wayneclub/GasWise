@@ -18,7 +18,8 @@ async def main():
                 (id,base,source,fuel,descriptor,population_priority,mandatory,request_reserve,next_due)
                 VALUES($1,$1,$2,'regular','{}',$3,$4,4,now()-$5*interval '1 hour')""",
                 job_id, source, population, mandatory, float(hours))
-        assert await store.claim_base_job("canary", [source]) == ids[0]
+        claimed, generation = await store.claim_base_job("canary", [source])
+        assert claimed == ids[0]
         await store.configure_daily_ramp([source], 10, 1, 20)
         await store.pool.execute("UPDATE gaswise.source_limits SET background_day_count=6 WHERE source=$1", source)
         try:
@@ -27,8 +28,8 @@ async def main():
         except ProviderError as error:
             assert str(error) == source + "_mandatory_budget_reserved"
         await store.consume(source, 100, background=True, mandatory=True)
-        await store.finish_base_job(ids[0], "canary", 86400, None, 1, 1)
-        assert await store.claim_base_job("canary", [source]) == ids[2]
+        assert await store.finish_base_job(ids[0], "canary", 86400, None, 1, 1, generation=generation)
+        assert (await store.claim_base_job("canary", [source]))[0] == ids[2]
         await store.consume(source, 100, background=True)
         status = {row["id"]: row for row in await store.base_job_status() if row["source"] == source}
         assert status[ids[0]]["mandatory"] and status[ids[2]]["priority_score"] > status[ids[1]]["priority_score"]

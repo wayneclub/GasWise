@@ -6,12 +6,12 @@ DDL/data is removed in a finally block. Production pricing tables are never writ
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import timedelta
-from importlib.resources import files
 from uuid import uuid4
 
 import asyncpg
 
 from gaswise.app.settings import Settings
+from gaswise.providers.storage.migrations import migration_files
 from gaswise.providers.storage.postgres import PostgresPricingCache
 
 
@@ -39,8 +39,8 @@ async def main():
     raw_pool = await asyncpg.create_pool(Settings().database_url.get_secret_value(), min_size=1, max_size=4)
     pool = IsolatedStore(raw_pool, schema)
     try:
-        ddl = files('gaswise.providers.storage').joinpath('schema.sql').read_text()
-        await connection.execute(ddl.replace('gaswise', schema))
+        for migration in migration_files():
+            await connection.execute(migration.read_text().replace('gaswise', schema))
         store = PostgresPricingCache(pool)
         now = await pool.fetchval('SELECT now()') - timedelta(seconds=1)
         quote = dict(source='gasbuddy_web', id='10929', name='Speedway Express', fuel_type='premium',
@@ -88,11 +88,13 @@ async def main():
         assert await pool.fetchval('SELECT count(*) FROM gaswise.base_collection_jobs WHERE enabled') == 2
         claimed = await asyncio.gather(*(store.claim_base_job(owner, ['gasbuddy'])
                                         for owner in ('worker-one', 'worker-two', 'worker-three')))
-        owners = {job: owner for job, owner in zip(claimed, ('worker-one', 'worker-two', 'worker-three')) if job}
+        owners = {claim: owner for claim, owner in zip(claimed, ('worker-one', 'worker-two', 'worker-three')) if claim}
         assert len(owners) == 2 and claimed.count(None) == 1
-        first, second = owners
-        assert not await store.finish_base_job(first, 'wrong-owner', 60, None, 1, 1)
-        assert await store.finish_base_job(first, owners[first], 3600, 'coverage_missing', 0, 0)
+        (first, generation), (second, other_generation) = owners
+        assert first != second
+        assert not await store.finish_base_job(first, 'wrong-owner', 60, None, 1, 1, generation=generation)
+        assert await store.finish_base_job(first, owners[first, generation], 3600, 'coverage_missing', 0, 0,
+                                           generation=generation)
         print('PASS target coverage: cache replay stays missing; distinct worker claims and owner-checked completion')
 
         # Three genuine missing-result attempts exhaust today's per-target retry allowance.
@@ -101,7 +103,8 @@ async def main():
         await store.sync_hotspot_jobs()
         assert not await pool.fetchval('SELECT enabled FROM gaswise.base_collection_jobs WHERE id=$1', first)
         # An actual same-day observation suppresses queued work for the other grade.
-        await store.finish_base_job(second, owners[second], 60, 'coverage_missing', 0, 0)
+        assert await store.finish_base_job(second, owners[second, other_generation], 60, 'coverage_missing', 0, 0,
+                                           generation=other_generation)
         await store._observe(pool, [{**row, 'fetched_at': now.isoformat(), 'fuel_type': second.split(':')[2]}
                                     for row in (quote, cash)])
         await store.sync_hotspot_jobs()

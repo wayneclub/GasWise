@@ -22,6 +22,7 @@ from gaswise.contracts.smart import RankOptions, SmartRerank, SmartSearch
 from gaswise.domain.ports import ProviderUnavailableError
 from gaswise.domain.pricing.collection_bases import BASES
 from gaswise.infrastructure.observability import measure
+from gaswise.modules.acquisition.public.types import AcquisitionPorts
 from gaswise.modules.pricing.adapters.latest import LatestQuotes
 from gaswise.providers.storage.postgres import PostgresPricingCache
 from gaswise.services.pricing.base_collection import BaseCollection
@@ -161,7 +162,8 @@ async def benchmark(store, args):
         await pool.execute(COLD)
         await search()
         bases = [key for key in BASES if key != "la"][:args.runs]
-        collector = BaseCollection(service, bases, cycle_request_budget=10000)
+        ports = AcquisitionPorts(cache, service.gate, service.gasbuddy, service.maps_web, service.waze)
+        collector = BaseCollection(ports, bases, cycle_request_budget=10000)
         await collector.initialize()
         await scenario("warm", search)
         await scenario("warm_with_collection", search, background=lambda: collector.step("maps"))

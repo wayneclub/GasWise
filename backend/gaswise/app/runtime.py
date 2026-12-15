@@ -19,6 +19,8 @@ if TYPE_CHECKING:
     from gaswise.providers.vehicles.hertz import HertzProvider
     from gaswise.providers.waze.provider import WazeProvider
     from gaswise.services.pricing.alerts import SmartAlerts
+    from gaswise.services.pricing.base_collection import BaseCollection
+    from gaswise.services.pricing.demand_refresh import DemandQueryRefresh
     from gaswise.services.pricing.search import SearchService
     from gaswise.services.pricing.smart import SmartService
 
@@ -50,3 +52,5 @@ class Services:
     locations: LocationProvider | None = None
     top_tier: TopTierProvider | None = None
     alerts: SmartAlerts | None = None
+    base_collection: BaseCollection | None = None
+    demand_refresh: DemandQueryRefresh | None = None

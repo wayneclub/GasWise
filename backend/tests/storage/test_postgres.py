@@ -322,11 +322,12 @@ async def test_base_job_completion_rolls_back_journal_and_limits_and_rejects_exp
             INSERT INTO gaswise.base_collection_jobs(id,base,source,fuel,descriptor)
             VALUES($1,$1,$1,'regular','{}')
         """, job)
-        assert await store.claim_base_job("owner", [job]) == job
+        claimed, generation = await store.claim_base_job("owner", [job])
+        assert claimed == job
         with monkeypatch.context() as patch:
             patch.setattr(runtime, "record_collection_failure", staticmethod(fail_after_limits))
             with pytest.raises(RuntimeError, match="injected completion failure"):
-                await store.finish_base_job(job, "owner", 60, "collection_failed", 0, 0)
+                await store.finish_base_job(job, "owner", 60, "collection_failed", 0, 0, generation=generation)
         assert await store.pool.fetchval(
             "SELECT last_collection_failure_at FROM gaswise.source_limits WHERE source=$1", job
         ) is None
@@ -334,7 +335,7 @@ async def test_base_job_completion_rolls_back_journal_and_limits_and_rejects_exp
             "SELECT lease_owner FROM gaswise.base_collection_jobs WHERE id=$1", job
         ) == "owner"
         await store.pool.execute("UPDATE gaswise.base_collection_jobs SET lease_until=now() WHERE id=$1", job)
-        assert not await store.finish_base_job(job, "owner", 60, None, 1, 1)
+        assert not await store.finish_base_job(job, "owner", 60, None, 1, 1, generation=generation)
         assert await store.pool.fetchval("SELECT count(*) FROM gaswise.collection_runs WHERE job_id=$1", job) == 0
     finally:
         await store.pool.execute("""

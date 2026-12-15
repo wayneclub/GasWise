@@ -1,12 +1,16 @@
 import asyncio
+import hashlib
+import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import h3
 import pytest
 
 from gaswise.contracts.common import Point
-from gaswise.contracts.sources import GooglePriceSearch
+from gaswise.contracts.sources import GasBuddySearch, GooglePriceSearch, MapsWebSearch
 from gaswise.domain.pricing.acquisition_context import background_acquisition
+from gaswise.infrastructure.provider_runtime.gate import SourceGate
 from gaswise.services.pricing.demand_refresh import DemandQueryRefresh
 
 
@@ -18,8 +22,8 @@ class DurableCache:
         self.budget = {"used": 0, "background_used": 0, "background_day_used": 0}
         self.store = self
 
-    async def observe_warm_query(self, key, source, raw_key, interval, request_cost=1):
-        job = self.jobs.setdefault(key, {"key": key, "source": source, "raw_key": raw_key,
+    async def observe_warm_query(self, key, source, descriptor, interval, request_cost=1):
+        job = self.jobs.setdefault(key, {"key": key, "source": source, "descriptor": descriptor,
                                          "next_due": self.now + timedelta(seconds=interval)})
         job.update(last_requested_at=self.now, expires_at=self.now + timedelta(days=14), request_cost=request_cost)
 
@@ -32,13 +36,15 @@ class DurableCache:
         for job in sorted(self.jobs.values(), key=lambda row: row["next_due"]):
             if (job["source"] in sources and job["expires_at"] > self.now and job["next_due"] <= self.now
                     and job['last_requested_at'] >= self.now - timedelta(days=1) and not job.get("owner")):
+                job["lease_generation"] = job.get("lease_generation", 0) + 1
                 job["owner"] = owner
                 return dict(job)
 
-    async def finish_warm_query(self, key, owner, delay, error):
+    async def finish_warm_query(self, key, owner, delay, error, *, generation):
         job = self.jobs[key]
-        assert job["owner"] == owner
+        assert job["owner"] == owner and generation == job["lease_generation"]
         job.update(owner=None, next_due=self.now + timedelta(seconds=delay), error=error)
+        return True
 
     async def budget_state(self, source):
         return self.budget
@@ -56,11 +62,12 @@ def service(cache, provider=None):
             assert isinstance(query, GooglePriceSearch)
             return []
     return SimpleNamespace(shared_cache=cache, gasbuddy=None, maps_web=None, waze=provider or Provider(),
-                           gate=SimpleNamespace(source_slots={"waze": asyncio.Semaphore(1)}, background_gasbuddy_slot=asyncio.Semaphore(1)))
+                           gate=SourceGate(cache))
 
 
 def raw_key(index=0):
-    query = GooglePriceSearch(origin=Point(lat=34 + index * .01, lng=-118))
+    lat, lng = h3.cell_to_latlng(h3.latlng_to_cell(34 + index * .05, -118, 7))
+    query = GooglePriceSearch(origin=Point(lat=lat, lng=lng))
     return "waze:" + query.model_dump_json()
 
 
@@ -198,7 +205,7 @@ async def test_versioned_waze_query_warms_all_grades_after_restart():
     first = DemandQueryRefresh(service(cache, provider))
     key = 'waze:all-fuels-v1:' + raw_key().split(':', 1)[1]
     await first.observe('waze', key)
-    assert next(iter(cache.jobs.values()))['raw_key'] == key
+    assert json.loads(next(iter(cache.jobs.values()))['descriptor'])['all_fuels'] is True
     cache.now += timedelta(minutes=16)
     captured = []
     original_get = cache.get
@@ -209,6 +216,7 @@ async def test_versioned_waze_query_warms_all_grades_after_restart():
     cache.get = get
     restarted = DemandQueryRefresh(service(cache, provider))
     assert await restarted.step()
+    assert cache.calls == [key]
     assert provider.calls == 1
     assert {r.fuel_type for r in captured} == {'regular', 'premium'}
     assert next(iter(cache.jobs.values()))['error'] is None
@@ -262,3 +270,107 @@ async def test_retained_old_demand_is_dormant_until_a_new_foreground_request():
     assert (await cache.warming_plan('waze'))['active'] == 0
     await warmer.observe('waze', raw_key())
     assert await warmer.step()
+
+
+@pytest.mark.parametrize("source,cost", [("gasbuddy", 5), ("maps", 4), ("waze", 3)])
+async def test_public_demand_only_persists_a_cell_and_rebuilds_the_foreground_key(source, cost, caplog):
+    from gaswise.services.pricing.discovery import shared_viewport
+
+    origin = Point(lat=34.0246123, lng=-118.1863219)
+    center, radius = shared_viewport(origin, 5123)
+    public_cell = h3.latlng_to_cell(origin.lat, origin.lng, 7)
+    assert (center.lat, center.lng) == h3.cell_to_latlng(public_cell)
+    query = {
+        "gasbuddy": GasBuddySearch(
+            origin=center, radius_meters=radius, max_pages=4, max_results=100,
+            payment_type="cash_or_credit", include_payment_variants=True,
+        ),
+        "maps": MapsWebSearch(origin=center, radius_meters=radius, detail_limit=3),
+        "waze": GooglePriceSearch(origin=center, radius_meters=radius),
+    }[source]
+    prefix = "waze:all-fuels-v1:" if source == "waze" else source + ":"
+    foreground_key = prefix + query.model_dump_json()
+    cache = DurableCache()
+    seen = []
+
+    class Provider:
+        async def prices(self, rebuilt):
+            seen.append(rebuilt)
+            return []
+
+        async def stations(self, rebuilt, *, all_fuels):
+            assert all_fuels
+            return await self.prices(rebuilt)
+
+    svc = service(cache, Provider())
+    svc.gasbuddy = svc.maps_web = svc.waze
+    await DemandQueryRefresh(svc).observe(source, foreground_key)
+    key, job = next(iter(cache.jobs.items()))
+    assert key == hashlib.sha256(("pricing-v1:" + foreground_key).encode()).hexdigest()
+    assert job["request_cost"] == cost
+    assert json.loads(job["descriptor"])["cell"] == public_cell
+    cache.now += timedelta(minutes=16)
+    assert await DemandQueryRefresh(svc).step()
+    assert seen == [query]
+    assert cache.calls == [foreground_key]
+    for forbidden in ("origin", "destination", "search_text", "raw_key", origin.lat, origin.lng, center.lat, center.lng):
+        assert str(forbidden) not in repr(job) + caplog.text
+
+
+async def test_private_and_fine_grained_queries_do_not_create_jobs_or_reach_logs(caplog):
+    cache = DurableCache()
+    worker = DemandQueryRefresh(service(cache))
+    point = Point(lat=34.0246123, lng=-118.1863219)
+    lat, lng = h3.cell_to_latlng(h3.latlng_to_cell(point.lat, point.lng, 7))
+    center = Point(lat=lat, lng=lng)
+    tile_lat, tile_lng = h3.cell_to_latlng(h3.latlng_to_cell(point.lat, point.lng, 8))
+    for source, request in [
+        ("maps", MapsWebSearch(origin=point)),
+        ("maps", MapsWebSearch(origin=center, search_text="123 Private Street")),
+        ("maps", MapsWebSearch(origin=Point(lat=tile_lat, lng=tile_lng))),
+        ("gasbuddy", GasBuddySearch(origin=center, postal_code="90210", radius_meters=5000)),
+        ("waze", GooglePriceSearch(origin=point, radius_meters=50000)),
+    ]:
+        await worker.observe(source, source + ":" + request.model_dump_json())
+    with pytest.raises(ValueError, match="^Invalid public demand query$"):
+        await worker.observe("waze", raw_key()[:-1] + ',"destination":{"lat":34.189675,"lng":-118.43671}}')
+    assert not cache.jobs
+    for forbidden in ("123 Private Street", "90210", "34.189675", "-118.43671", str(point.lat), str(point.lng)):
+        assert forbidden not in caplog.text
+
+
+async def test_tampered_cell_cannot_overwrite_the_original_cache_entry():
+    cache = DurableCache()
+    worker = DemandQueryRefresh(service(cache))
+    await worker.observe("waze", raw_key())
+    job = next(iter(cache.jobs.values()))
+    data = json.loads(job["descriptor"])
+    data["cell"] = h3.latlng_to_cell(35, -118, 7)
+    job["descriptor"] = json.dumps(data)
+    cache.now += timedelta(minutes=16)
+    assert await worker.step()
+    assert job["error"] and job["owner"] is None
+    assert not cache.calls
+
+
+@pytest.mark.parametrize("failure", [False, True])
+async def test_rejected_generation_cannot_change_worker_pacing(failure):
+    class ReclaimedCache(DurableCache):
+        async def finish_warm_query(self, key, owner, delay, error, *, generation):
+            assert generation == 1
+            return False
+
+    class Provider:
+        async def stations(self, query):
+            if failure:
+                raise RuntimeError("provider unavailable")
+            return []
+
+    cache = ReclaimedCache()
+    worker = DemandQueryRefresh(service(cache, Provider()))
+    await worker.observe("waze", raw_key())
+    cache.now += timedelta(minutes=16)
+    pace = worker.paces["waze"]
+    pace.failures = 1
+    assert not await worker.step()
+    assert (pace.not_before, pace.failures, pace.errors) == (0, 1, 0)

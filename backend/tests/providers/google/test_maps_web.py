@@ -433,6 +433,7 @@ async def test_premium_details_preserve_regular_search_observation(tmp_path):
 async def test_combined_collection_reduces_http_calls_without_losing_grades(tmp_path):
     from types import SimpleNamespace
 
+    from gaswise.infrastructure.provider_runtime.gate import SourceGate
     from gaswise.services.pricing.base_collection import BaseCollection
     from tests.pricing.test_base_collection import Cache
 
@@ -458,7 +459,7 @@ async def test_combined_collection_reduces_http_calls_without_losing_grades(tmp_
         provider = MapsWebProvider(client, session_file(tmp_path))
         cache = Cache()
         service = SimpleNamespace(shared_cache=cache, maps_web=provider, waze=None, gasbuddy=None,
-                                  gate=SimpleNamespace(source_slots={'maps': asyncio.Semaphore(1)}))
+                                  gate=SourceGate(cache))
         collector = BaseCollection(service, ['la'])
         combined_query = next(iter(collector.jobs.values())).query
         regular = await provider.prices(combined_query.model_copy(update={'fuel_type': 'regular', 'detail_limit': 0}))

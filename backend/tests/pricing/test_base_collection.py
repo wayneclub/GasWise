@@ -6,6 +6,7 @@ import pytest
 
 from gaswise.contracts.sources import GasBuddySearch
 from gaswise.domain.pricing.acquisition_context import background_acquisition
+from gaswise.infrastructure.provider_runtime.gate import SourceGate
 from gaswise.services.pricing.base_collection import BaseCollection, collection_jobs
 
 
@@ -21,9 +22,10 @@ class Cache:
         self.jobs = {job["id"]: job for job in jobs}
 
     async def claim_base_job(self, owner, sources):
-        return next((key for key, job in self.jobs.items() if job["source"] in sources), None)
+        return next(((key, 1) for key, job in self.jobs.items() if job["source"] in sources), None)
 
-    async def finish_base_job(self, *args):
+    async def finish_base_job(self, *args, generation):
+        assert generation == 1
         self.saved.append(args)
         self.jobs.pop(args[0], None)
         return True
@@ -69,7 +71,7 @@ class Provider:
 def setup():
     cache, provider = Cache(), Provider()
     service = SimpleNamespace(shared_cache=cache, gasbuddy=provider, maps_web=None, waze=None,
-                              gate=SimpleNamespace(background_gasbuddy_slot=asyncio.Semaphore(1), source_slots={}))
+                              gate=SourceGate(cache))
     return BaseCollection(service, ["la", "irvine", "sd"]), cache, provider
 
 
@@ -154,7 +156,7 @@ def test_socal_catalog_covers_population_centers_and_corridor_supplements():
 async def test_all_bases_have_jobs_even_without_foreground_requests():
     from gaswise.domain.pricing.collection_bases import BASES
     collector, cache, provider = setup()
-    expanded = BaseCollection(collector.service, list(BASES))
+    expanded = BaseCollection(collector.ports, list(BASES))
     await expanded.initialize()
     assert len(cache.jobs) == 170  # This fixture enables only GasBuddy.
     assert len({job["base"] for job in cache.jobs.values()}) == 85
@@ -162,8 +164,8 @@ async def test_all_bases_have_jobs_even_without_foreground_requests():
 
 def test_all_fuel_waze_job_uses_distinct_cache_namespace_and_no_duplicate_grade_query():
     collector, cache, provider = setup()
-    collector.service.waze = object()
-    expanded = BaseCollection(collector.service, ["la"])
+    collector.ports.waze = object()
+    expanded = BaseCollection(collector.ports, ["la"])
     jobs = [job for job in expanded.jobs.values() if job.source == "waze"]
     assert len(jobs) == 1 and jobs[0].fuel == "all"
     assert jobs[0].raw_key.startswith("waze:all-fuels-v1:")
@@ -199,7 +201,7 @@ async def test_transport_failure_retries_soon_when_another_exit_exists():
     for lanes, delay in ((2, 60), (1, 3600)):
         cache, provider = Cache(), Provider()
         service = SimpleNamespace(shared_cache=cache, gasbuddy=provider, maps_web=None, waze=None,
-                                  gate=SimpleNamespace(background_gasbuddy_slot=asyncio.Semaphore(1), source_slots={}))
+                                  gate=SourceGate(cache))
         collector = BaseCollection(service, ["la", "irvine", "sd"], egress_lanes=lanes)
         await collector.initialize()
         async def unavailable(*args, **kwargs):
@@ -217,7 +219,7 @@ async def test_maps_blocked_redirect_retries_soon_when_another_exit_exists():
     for lanes, delay in ((2, 60), (1, 3600)):
         cache, provider = Cache(), Provider()
         service = SimpleNamespace(shared_cache=cache, gasbuddy=provider, maps_web=provider, waze=None,
-                                  gate=SimpleNamespace(background_gasbuddy_slot=asyncio.Semaphore(1), source_slots={"maps": asyncio.Semaphore(1)}))
+                                  gate=SourceGate(cache))
         collector = BaseCollection(service, ["la"], egress_lanes=lanes)
         await collector.initialize()
         async def blocked(*args, **kwargs):
@@ -247,29 +249,32 @@ def test_isolated_radius_plan_expands_edges_without_adding_jobs_or_request_reser
     from gaswise.domain.pricing.collection_bases import BASES
 
     collector, _, _ = setup()
-    collector.service.maps_web = object()
-    collector.service.waze = object()
-    legacy = collection_jobs(collector.service, list(BASES), coverage_strategy="legacy")
-    adaptive = collection_jobs(collector.service, list(BASES), coverage_strategy="isolated_radius_v1")
+    collector.ports.maps_web = object()
+    collector.ports.waze = object()
+    legacy = collection_jobs(collector.ports, list(BASES), coverage_strategy="legacy")
+    adaptive = collection_jobs(collector.ports, list(BASES), coverage_strategy="isolated_radius_v1")
 
     assert len(legacy) == len(adaptive) == 340
     assert sum(job.request_reserve for job in legacy.values()) == 2125
     assert sum(job.request_reserve for job in adaptive.values()) == 2125
     assert adaptive["blythe:regular:gasbuddy"].query.radius_meters > 20000
     assert adaptive["la:regular:gasbuddy"].query.radius_meters == legacy["la:regular:gasbuddy"].query.radius_meters
-    assert max(job.query.radius_meters for job in adaptive.values()) <= 20600
+    # Resolution 7 adds up to 1.6 km of cell-boundary coverage in this catalog.
+    assert max(job.requested_radius for job in adaptive.values()) == 20000
+    assert max(job.query.radius_meters for job in adaptive.values()) <= 21600
+    assert all(job.query.radius_meters >= job.requested_radius for job in adaptive.values())
 
 
 def test_collection_rate_budget_guard_rejects_plan_before_any_provider_work():
     collector, _, _ = setup()
     with pytest.raises(ValueError, match="request reserve"):
-        BaseCollection(collector.service, ["la", "irvine", "sd"], cycle_request_budget=23)
+        BaseCollection(collector.ports, ["la", "irvine", "sd"], cycle_request_budget=23)
 
 
 async def test_status_exposes_rollback_friendly_batch_plan_without_changing_smart_contract():
     collector, cache, _ = setup()
     collector = BaseCollection(
-        collector.service,
+        collector.ports,
         ["la", "blythe"],
         coverage_strategy="isolated_radius_v1",
         cycle_request_budget=100,
@@ -300,7 +305,7 @@ async def repair_setup(covered=False):
         assert (station_id, fuel) == ('10929', 'premium')
         return covered
 
-    cache.claim_base_job = AsyncMock(return_value=repair['id'])
+    cache.claim_base_job = AsyncMock(return_value=(repair['id'], 1))
     cache.hotspot_job = AsyncMock(return_value=repair)
     cache.hotspot_covered = check_coverage
     return collector, cache, provider
@@ -331,8 +336,8 @@ async def test_repair_does_not_bypass_shared_budget():
 
 def test_maps_collection_uses_one_all_fuel_job_with_bounded_premium_details():
     collector, _, _ = setup()
-    collector.service.maps_web = object()
-    jobs = [j for j in collection_jobs(collector.service, ['la']).values() if j.source == 'maps']
+    collector.ports.maps_web = object()
+    jobs = [j for j in collection_jobs(collector.ports, ['la']).values() if j.source == 'maps']
     assert len(jobs) == 1
     assert jobs[0].fuel == 'all'
     assert jobs[0].query.fuel_type == 'premium'
@@ -354,9 +359,9 @@ async def test_slow_gasbuddy_does_not_block_maps_worker_and_shutdown_releases_at
         async def prices(self, query):
             maps_entered.set()
             return SimpleNamespace(all_prices=[], stations=[])
-    collector.service.maps_web = Maps()
-    collector.service.gate.source_slots['maps'] = asyncio.Semaphore(1)
-    collector = BaseCollection(collector.service, ['irvine'])
+    collector.ports.maps_web = Maps()
+    collector.ports.gate.source_slots['maps'] = asyncio.Semaphore(1)
+    collector = BaseCollection(collector.ports, ['irvine'])
     await collector.initialize()
     task = asyncio.create_task(collector.run())
     try:
@@ -384,3 +389,26 @@ async def test_collection_metrics_include_fetch_without_provider_inputs(monkeypa
     assert event["kind"] == "base_collection"
     assert event["job_id"] and event["stages_ms"]["fetch"] >= 0
     assert "raw_key" not in str(event)
+
+
+async def test_expired_completion_does_not_report_progress_or_retry_finish():
+    collector, cache, _ = setup()
+    await collector.initialize()
+    cache.finish_base_job = AsyncMock(return_value=False)
+    assert not await collector.step()
+    cache.finish_base_job.assert_awaited_once()
+    assert cache.finish_base_job.await_args.kwargs == {"generation": 1}
+
+
+async def test_fixed_cell_margin_does_not_count_as_adaptive_expansion():
+    collector, _, _ = setup()
+    assert (await collector.status())["coverage_plan"]["expanded_bases"] == []
+
+
+async def test_shutdown_during_hotspot_resolution_releases_the_claim():
+    collector, cache, _ = await repair_setup()
+    cache.hotspot_job.side_effect = asyncio.CancelledError
+    with pytest.raises(asyncio.CancelledError):
+        await collector.step()
+    assert len(cache.saved) == 1
+    assert cache.saved[0][2:4] == (60, "service_shutdown")

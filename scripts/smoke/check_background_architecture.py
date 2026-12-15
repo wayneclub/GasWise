@@ -10,12 +10,15 @@ import os
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
 
+import h3
+
 from gaswise.contracts.common import Point, Station
 from gaswise.contracts.search import Search
 from gaswise.contracts.smart import SmartSnapshot
 from gaswise.contracts.sources import MapsWebPrices, MapsWebSearch, MapsWebStation
 from gaswise.domain.ports import ProviderError
 from gaswise.providers.storage.postgres import PostgresPricingCache
+from gaswise.services.pricing.demand_refresh import cache_key, demand_descriptor
 from gaswise.services.pricing.shared_cache import SharedPricingCache
 from gaswise.services.pricing.smart import SmartService
 
@@ -84,21 +87,27 @@ async def main():
         await first.consume('waze', 1000, background=True, background_daily_limit=100)
         assert (await first.budget_state('waze'))['background_usage'] == {'demand': 1}
 
-        warm_key = hashlib.sha256(b'architecture-fixture').hexdigest()
-        await first.observe_warm_query(warm_key, 'maps', 'maps:' + query.model_dump_json(), 900, 4)
+        lat, lng = h3.cell_to_latlng(h3.latlng_to_cell(34, -118, 7))
+        public_query = query.model_copy(update={"origin": Point(lat=lat, lng=lng), "radius_meters": 5000})
+        raw = 'maps:' + public_query.model_dump_json()
+        descriptor = demand_descriptor('maps', raw)
+        assert descriptor and 'origin' not in descriptor
+        warm_key = cache_key(raw)
+        await first.observe_warm_query(warm_key, 'maps', descriptor, 900, 4)
         assert (await first.warming_plan('maps')) == {'active': 1, 'request_cost': 4}
-        await first.pool.execute("UPDATE gaswise.warm_queries SET next_due=now()-interval '1 second'")
+        await first.pool.execute("UPDATE gaswise.warm_cells SET next_due=now()-interval '1 second'")
         claimed = await first.claim_warm_query('owner', ['maps'])
         assert claimed['request_cost'] == 4
         assert await second.claim_warm_query('other', ['maps']) is None
-        await first.finish_warm_query(warm_key, 'owner', 5400)
-        await first.pool.execute("UPDATE gaswise.warm_queries SET last_requested_at=now()-interval '2 days',next_due=now()-interval '1 second'")
+        assert await first.finish_warm_query(warm_key, 'owner', 5400, generation=claimed['lease_generation'])
+        await first.pool.execute("UPDATE gaswise.warm_cells SET last_requested_at=now()-interval '2 days',next_due=now()-interval '1 second'")
         assert (await first.warming_plan('maps'))['active'] == 0
         assert (await first.warm_query_status())['active'] == 1
         assert await first.claim_warm_query('owner', ['maps']) is None
-        await first.observe_warm_query(warm_key, 'maps', 'maps:' + query.model_dump_json(), 900, 4)
-        assert await first.claim_warm_query('owner', ['maps']) is not None
-        await first.finish_warm_query(warm_key, 'owner', 5400)
+        await first.observe_warm_query(warm_key, 'maps', descriptor, 900, 4)
+        claimed = await first.claim_warm_query('owner', ['maps'])
+        assert claimed and claimed['descriptor'] == descriptor
+        assert await first.finish_warm_query(warm_key, 'owner', 5400, generation=claimed['lease_generation'])
         progress = await first.batch_progress()
         assert progress['jobs'][0]['city_jobs'] == 1
         # Unknown source report time is distinct from a recent dated report.
@@ -127,7 +136,6 @@ async def main():
         assert (await first.read(failure_key)).failure is None
         await cache_one.close()
         await cache_two.close()
-        import h3
         # Unpriced stations are inventory facts, not synthetic price observations.
         checked = datetime.now(UTC)-timedelta(days=2)
         inventory = MapsWebPrices(stations=[], warnings=[], candidate_count=20,
@@ -148,7 +156,7 @@ async def main():
         assert (await first.inventory_patrol_status())['cells'] > 0
         patrol = await first.claim_inventory_patrol('patrol-test')
         assert patrol and await second.claim_inventory_patrol('patrol-other') is not None
-        await first.finish_inventory_patrol(patrol,'patrol-test',True)
+        assert await first.finish_inventory_patrol(patrol, 'patrol-test', True, generation=patrol['lease_generation'])
         await cache.close()
         print(json.dumps({'signing_key': 'shared', 'migration': 'compatible_only',
                           'optional_cap': '20/100', 'city_capacity': '80/100',

@@ -28,6 +28,10 @@ def time_aware_next_due(clock, delay):
     return target
 
 
+class _LeaseExpired(Exception):
+    """Abort every completion write if time runs out after the initial row lock."""
+
+
 class CollectionEvents:
     async def _append_collection_run(self, connection, job, owner, error, quotes=0, stations=0, info=None, retry_at=None):
         info = info or {}
@@ -38,6 +42,10 @@ class CollectionEvents:
         metrics = safe_metrics(info)
         # A missing coverage target still fetched quotes; keep them visible in the journal.
         fetched = outcome == 'success' or reason == 'coverage_missing'
+        # Keep the legacy unique(job_id, owner) key, including when a worker
+        # reuses its name for consecutive claims. Pre-migration leases use zero.
+        if job.get("lease_generation"):
+            owner = f"{owner}@{job['lease_generation']}"
         run_id = await connection.fetchval("""
             INSERT INTO gaswise.collection_runs(job_id,owner,base,source,fuel,started_at,outcome,reason,
                 http_status,phase,egress_lane,http_requests,quote_count,station_count,retry_at,
@@ -59,59 +67,70 @@ class CollectionEvents:
                 f'run:{run_id}', json.dumps({'run_id': run_id}))
         return outcome, reason
 
-    async def finish_collection_attempt(self, job_id, owner, delay, error, quotes, stations, info=None):
-        async with UnitOfWork(self.pool).transaction() as connection:
-            # Same lock order as claims: source first, then job. Never lock during HTTP.
-            if completion(error)[0] == 'failure':
-                source = await connection.fetchval('SELECT source FROM gaswise.base_collection_jobs WHERE id=$1', job_id)
-                await ProviderRuntimeRepository.lock_source(connection, source)
-            row = await connection.fetchrow("""
-                SELECT *,now() AS clock FROM gaswise.base_collection_jobs
-                WHERE id=$1 AND lease_owner=$2 AND lease_until > now() FOR UPDATE
-            """, job_id, owner)
-            if row is None:
-                return False
-            job = dict(row)
-            # Short recovery only for transient Maps/Waze outages. Persisted
-            # failure counts survive restarts; repeated outages return to hourly.
-            transient = {
-                "maps": ("google_maps_web_unavailable", "google_maps_web_blocked_or_redirected"),
-                "waze": ("waze_upstream_unavailable",),
-            }
-            if (error == "collection_failed" and job["source"] in transient
-                    and (info or {}).get("failure_code") in transient[job["source"]]):
-                backoff = (60, 300, 900, 3600)
-                delay = min(delay, backoff[min(max(0, job["failures"]), len(backoff) - 1)])
-            retry_at = job['clock'] + timedelta(seconds=delay)
-            if error is None and delay >= 3600 and not job.get('coverage_station_id'):
-                retry_at = time_aware_next_due(job['clock'], delay)
-            if error == 'coverage_missing':
-                # The station-centred page already listed the target: only a new source
-                # report can fill the gap, and later shared fetches will record it if it appears.
-                retry_at = next_local_midnight(job['clock'])
-            outcome, reason = await self._append_collection_run(connection, job, owner, error, quotes, stations, info, retry_at)
-            if outcome == 'failure':
-                await ProviderRuntimeRepository.record_collection_failure(connection, job['source'])
-                # Cross-source cascade: when GasBuddy fails for a city, accelerate peer sources
-                # (maps, waze) in the same area so fresh quotes fill the coverage gap promptly.
-                if job.get('source') == 'gasbuddy' and job.get('base'):
-                    await connection.execute("""
-                        UPDATE gaswise.base_collection_jobs
-                        SET next_due = LEAST(next_due, now() + interval '30 seconds')
-                        WHERE base = $1 AND source IN ('maps', 'waze') AND enabled
-                          AND (next_due > now() + interval '30 seconds')
-                    """, job['base'])
-            await connection.execute("""
-                UPDATE gaswise.base_collection_jobs SET next_due=$3,lease_owner=NULL,lease_until=NULL,last_error=$4,
-                    last_success=CASE WHEN $5='success' THEN now() ELSE last_success END,
-                    failures=CASE WHEN $5='success' THEN 0 WHEN $5 IN ('failure','interrupted') THEN failures+1 ELSE failures END,
-                    quote_count=CASE WHEN $5='success' THEN $6 ELSE quote_count END,
-                    station_count=CASE WHEN $5='success' THEN $7 ELSE station_count END,
-                    last_failure_code=CASE WHEN $5='failure' THEN $8 ELSE last_failure_code END,
-                    last_failure_at=CASE WHEN $5='failure' THEN now() ELSE last_failure_at END
-                WHERE id=$1 AND lease_owner=$2
-            """, job_id, owner, retry_at, error, outcome, quotes, stations, reason)
-            return True
+    async def finish_collection_attempt(self, job_id, owner, delay, error, quotes, stations, info=None, *, generation):
+        try:
+            async with UnitOfWork(self.pool).transaction() as connection:
+                return await self._finish_attempt(
+                    connection, job_id, owner, delay, error, quotes, stations, info, generation,
+                )
+        except _LeaseExpired:
+            return False
+
+    async def _finish_attempt(self, connection, job_id, owner, delay, error, quotes, stations, info, generation):
+        # Same lock order as claims: source first, then job. Never lock during HTTP.
+        if completion(error)[0] == 'failure':
+            source = await connection.fetchval('SELECT source FROM gaswise.base_collection_jobs WHERE id=$1', job_id)
+            await ProviderRuntimeRepository.lock_source(connection, source)
+        row = await connection.fetchrow("""
+            SELECT *,now() AS clock FROM gaswise.base_collection_jobs
+            WHERE id=$1 AND lease_owner=$2 AND lease_generation=$3 AND lease_until > clock_timestamp()
+            FOR UPDATE
+        """, job_id, owner, generation)
+        if row is None:
+            return False
+        job = dict(row)
+        # Short recovery only for transient Maps/Waze outages. Persisted
+        # failure counts survive restarts; repeated outages return to hourly.
+        transient = {
+            "maps": ("google_maps_web_unavailable", "google_maps_web_blocked_or_redirected"),
+            "waze": ("waze_upstream_unavailable",),
+        }
+        if (error == "collection_failed" and job["source"] in transient
+                and (info or {}).get("failure_code") in transient[job["source"]]):
+            backoff = (60, 300, 900, 3600)
+            delay = min(delay, backoff[min(max(0, job["failures"]), len(backoff) - 1)])
+        retry_at = job['clock'] + timedelta(seconds=delay)
+        if error is None and delay >= 3600 and not job.get('coverage_station_id'):
+            retry_at = time_aware_next_due(job['clock'], delay)
+        if error == 'coverage_missing':
+            # The station-centred page already listed the target: only a new source
+            # report can fill the gap, and later shared fetches will record it if it appears.
+            retry_at = next_local_midnight(job['clock'])
+        outcome, reason = await self._append_collection_run(connection, job, owner, error, quotes, stations, info, retry_at)
+        if outcome == 'failure':
+            await ProviderRuntimeRepository.record_collection_failure(connection, job['source'])
+            # Cross-source cascade: when GasBuddy fails for a city, accelerate peer sources
+            # (maps, waze) in the same area so fresh quotes fill the coverage gap promptly.
+            if job.get('source') == 'gasbuddy' and job.get('base'):
+                await connection.execute("""
+                    UPDATE gaswise.base_collection_jobs
+                    SET next_due = LEAST(next_due, now() + interval '30 seconds')
+                    WHERE base = $1 AND source IN ('maps', 'waze') AND enabled
+                      AND (next_due > now() + interval '30 seconds')
+                """, job['base'])
+        updated = await connection.execute("""
+            UPDATE gaswise.base_collection_jobs SET next_due=$3,lease_owner=NULL,lease_until=NULL,last_error=$4,
+                last_success=CASE WHEN $5='success' THEN now() ELSE last_success END,
+                failures=CASE WHEN $5='success' THEN 0 WHEN $5 IN ('failure','interrupted') THEN failures+1 ELSE failures END,
+                quote_count=CASE WHEN $5='success' THEN $6 ELSE quote_count END,
+                station_count=CASE WHEN $5='success' THEN $7 ELSE station_count END,
+                last_failure_code=CASE WHEN $5='failure' THEN $8 ELSE last_failure_code END,
+                last_failure_at=CASE WHEN $5='failure' THEN now() ELSE last_failure_at END
+            WHERE id=$1 AND lease_owner=$2 AND lease_generation=$9 AND lease_until > clock_timestamp()
+        """, job_id, owner, retry_at, error, outcome, quotes, stations, reason, generation)
+        if updated == "UPDATE 0":
+            raise _LeaseExpired
+        return True
 
     async def collection_report(self, start, end):
         async with self.pool.acquire() as connection, connection.transaction(isolation='repeatable_read', readonly=True):
@@ -185,7 +204,8 @@ class CollectionEvents:
             sent_at=CASE WHEN $3::bigint IS NOT NULL THEN now() ELSE sent_at END,telegram_message_id=$3,
             last_error=$4,last_error_at=CASE WHEN $4::text IS NOT NULL THEN now() ELSE last_error_at END,
             next_try=now()+$5::double precision*interval '1 second'
-            WHERE id=$1 AND lease_owner=$2""", notice_id, owner, message_id, error, float(retry_seconds))
+            WHERE id=$1 AND lease_owner=$2 AND lease_until > clock_timestamp()
+              AND expired_at IS NULL AND sent_at IS NULL""", notice_id, owner, message_id, error, float(retry_seconds))
 
     async def collection_run(self, run_id):
         row = await self.pool.fetchrow('SELECT * FROM gaswise.collection_runs WHERE id=$1', run_id)

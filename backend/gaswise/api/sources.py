@@ -40,14 +40,19 @@ async def price_sources(*, services: Services = Depends(get_services)):
     }
 
 
-@router.get("/v1/sources/refresh-status", dependencies=[Depends(authorize)])
-async def hot_refresh_status(
+@router.get(
+    "/v1/sources/refresh-status",
+    summary="Hot Refresh Status",
+    operation_id="hot_refresh_status_v1_sources_refresh_status_get",
+    dependencies=[Depends(authorize)],
+)
+async def demand_refresh_status(
     *, services: Services = Depends(get_services),
     operations: OperationRunner = Depends(get_operations),
 ):
-    result = await operations.run(services.smart.hot_refresh.status) if services.smart.hot_refresh else {"enabled": False}
-    if services.smart.base_collection:
-        result["base_collection"] = await operations.run(services.smart.base_collection.status)
+    result = await operations.run(services.demand_refresh.status) if services.demand_refresh else {"enabled": False}
+    if services.base_collection:
+        result["base_collection"] = await operations.run(services.base_collection.status)
     return result
 
 
