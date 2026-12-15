@@ -192,7 +192,7 @@ Standard gate per package: `npm run preflight` and `npm run docs:check`; plus th
 | V2-01 | Module skeleton, public-surface layout and dependency tests | 00 | done |
 | V2-02 | Typed repositories, unit of work, migration runner | 01 | done |
 | V2-03 | Stations and pricing pipeline (`quotes` read path behind flag, aliases) | 02, 00b | todo |
-| V2-04a | Provider runtime consolidation | 02 | todo |
+| V2-04a | Provider runtime consolidation | 02 | done |
 | V2-04b | Acquisition module, lease fencing, decouple from `SmartService` | 04a | todo |
 | V2-05 | Search workflow, trips, recommendation, recompute rules | 03, 04b | todo |
 | V2-06 | Vehicles, parts, alerts modules; signing-key rotation | 02 | todo |
@@ -254,7 +254,7 @@ Any agent (Claude, Codex, Cursor, Antigravity) MAY resume from this file and its
 ## Handover
 
 - Branch: `main`. Base commit: `5015bfa`. Latest V2 commit: see `git log -- docs/proposals/architecture-v2`.
-- Current state: **V2-00 through V2-02 complete**. The eight module surfaces are empty. The dependency checks require no legacy exceptions.
+- Current state: **V2-00 through V2-02 and V2-04a complete**. Provider capability ports and runtime are wired.
 - V2-00 results:
   - Goldens: `backend/tests/golden/` (16 tests). Regenerate only for an intended change: `GASWISE_UPDATE_GOLDEN=1 uv run pytest tests/golden`. Smart goldens mask timestamps; domain goldens use a fixed clock. No fixture reaches decision `robust`.
   - Baseline: `cd backend && uv run python ../scripts/diagnostics/architecture_baseline.py --runs 50`.
@@ -274,4 +274,5 @@ Any agent (Claude, Codex, Cursor, Antigravity) MAY resume from this file and its
 - Local Chrome, production build, open demo fixture, `frontend_network.py --offline`: slow 3G ready 5.92 s (262,600 B), offline reload 0.90 s, no cached API responses. Production host audit remains owner-run.
 - V2-02 verified locally on PostgreSQL 16.14. Replaying the previous image schema after migration succeeds. A separate adoption trial with 10,000 synthetic warm queries took 200 ms (18 backend CPU ticks, ~6.4 MB WAL on tmpfs). Production row counts and physical storage costs remain unknown. The owner must approve the first deployment containing the runner.
 - Performance remains open. Two paired runs of the same local workload gave warm P95 17.71 → 21.64 and 17.13 → 22.68 ms. Collection P95 after the split was 22.20 and 18.15 ms. The second pair overlapped local testing. Both retained zero warm provider loads. Repeat under isolated load and profile before claiming non-regression. These are synthetic service timings.
-- Next action: V2-03 stations and pricing read model behind the disabled flag. V2-04a can proceed independently. Review pending data and runtime proposal edits before changing those contracts.
+- V2-04a resource review (source inspection): gate TTL/LRU capacities 256/64/16, vehicle cache 128 and geocoder 32. Cache copies isolate consumers. Shared reads still prune twice, cleanup can retain many changed blobs, and seed reads load all cached responses. Measure before changing retention or copy semantics. GasBuddy foreground/background sessions are separate and expire when idle. Browser contexts close per operation or session expiry, Chromium remains resident until shutdown. Runtime memory has not been measured.
+- Next action: V2-03 stations and pricing, then V2-04b acquisition and fencing.

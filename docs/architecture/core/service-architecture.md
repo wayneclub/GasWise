@@ -8,10 +8,10 @@ GasWise organizes Python source by responsibility, then by domain or upstream so
 backend/
 ├── gaswise/
 │   ├── main.py
-│   ├── modules/                # Empty V2 public surfaces (types, queries, commands)
+│   ├── modules/                # Provider capability ports under public/
 │   ├── workflows/              # Reserved for cross-module orchestration
-│   ├── infrastructure/         # Request/job metrics and PostgreSQL timing
-│   ├── shared/                 # Reserved for shared primitives
+│   ├── infrastructure/         # Provider runtime, request/job metrics and SQL timing
+│   ├── shared/                 # Provider error classes
 │   ├── app/                    # Settings, dependency container, composition/lifecycle
 │   ├── api/                    # HTTP routes (system, recommendations, smart, sources, history, alerts, locations, vehicles, parts, quality, operations)
 │   ├── contracts/              # Common, alerts, offline, pricing, quality, smart, sources, vehicles and parts schemas
@@ -100,6 +100,12 @@ The composition root uses `AsyncExitStack` for both HTTP clients and registers c
 One `api.operations.OperationRunner` is shared per app. Saturation returns 429 with `Retry-After`; provider failures return 502 and deadlines return 504. Success, errors, cancellation and deadlines return capacity. Smart reranking retains its 409/422 mapping and makes no acquisition calls. SSE validates the first snapshot before returning 200 and acquires capacity only during each search.
 
 `providers/http/httpx_public.py` shares bounded anonymous reads between specifications and parts. It removes inherited authentication headers, disables redirects and always closes responses. Curl transport and authenticated Maps/Waze policies remain separately selectable.
+
+## Provider runtime
+
+`app/capabilities.py` binds station discovery, fuel quotes, regional prices, routing, vehicle catalog, parts catalog and fitment evidence to existing adapters. Smart search receives one gate from this registry. Its execution port scopes the acquisition purpose and acquires the source slot when work actually starts, including deferred refreshes. The gate handles cached calls and coalescing. HTTP request budgets remain at the transport boundary.
+
+`infrastructure/provider_runtime/` owns gate, cache, breaker, request budget, egress, context variables and PostgreSQL response/limit operations. Legacy imports re-export the same objects. The PostgreSQL adapter temporarily imports four existing policy and cache types tracked by the architecture test. Proxy mode builds only the pooled clients, with separate Maps and Waze cookies.
 
 ## Observability
 

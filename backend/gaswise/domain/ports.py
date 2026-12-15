@@ -6,37 +6,23 @@ from typing import Protocol, runtime_checkable
 from gaswise.contracts.common import Point, Route, SourceStatus, Station
 from gaswise.contracts.search import Search
 from gaswise.contracts.vehicles import PlateRequest, VehicleMenu, VehicleProfile, VinDecoded, VinRequest
-
-
-class ProviderError(Exception):
-    """Base exception for provider and upstream operation errors."""
-    def __init__(self, message: str = "", code: str = ""):
-        super().__init__(message or code)
-        self.code = code or message
-
-    @property
-    def is_rate_limited(self) -> bool:
-        return "rate_limited" in str(self) or isinstance(self, ProviderRateLimitedError)
-
-
-class ProviderCapacityExceededError(ProviderError):
-    """Raised when request volume or progressive search capacity is exceeded."""
-    pass
+from gaswise.shared.errors import (
+    ProviderCapacityExceededError as ProviderCapacityExceededError,
+)
+from gaswise.shared.errors import (
+    ProviderError as ProviderError,
+)
+from gaswise.shared.errors import (
+    ProviderRateLimitedError as ProviderRateLimitedError,
+)
+from gaswise.shared.errors import (
+    ProviderUnavailableError as ProviderUnavailableError,
+)
 
 
 class ProgressiveSearchCapacityExceeded(ProviderCapacityExceededError):
     def __init__(self, message: str = "progressive_search_capacity_exceeded"):
         super().__init__(message)
-
-
-class ProviderRateLimitedError(ProviderCapacityExceededError):
-    """Raised when an upstream provider throttles or rate limits requests."""
-    pass
-
-
-class ProviderUnavailableError(ProviderError):
-    """Raised when an upstream provider is offline, unreachable, or failing."""
-    pass
 
 
 class UnsupportedPowertrainError(ProviderError):

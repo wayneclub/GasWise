@@ -116,7 +116,7 @@ class GasBuddyWebProvider:
         self.snapshot_loader = snapshot_loader
         self.transport = transport if snapshot_loader else "http"
 
-    async def prices(self, query: Search) -> GasBuddyPrices:
+    async def prices(self, query: Search | GasBuddySearch) -> GasBuddyPrices:
         if (
             not query.postal_code
             and not getattr(query, "search", None)

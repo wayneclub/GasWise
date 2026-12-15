@@ -99,8 +99,13 @@ PUBLIC_EDGES = {
     "acquisition": {"pricing": INGESTION, "stations": INGESTION},
 }
 LEGACY = {"api", "services", "providers", "domain"}
-# No V2 file currently needs a legacy dependency. Remove exceptions with their facade.
-LEGACY_EXCEPTIONS: set[tuple[str, str]] = set()
+# Remove each bridge when its policy or legacy import path moves.
+LEGACY_EXCEPTIONS = {
+    ("infrastructure.provider_runtime.postgres", "domain.pricing.background_policy.optional_allowance"),
+    ("infrastructure.provider_runtime.postgres", "domain.pricing.cache_policy.prune_quotes"),
+    ("infrastructure.provider_runtime.postgres", "domain.pricing.cache_port.CachedQuery"),
+    ("infrastructure.provider_runtime.postgres", "domain.pricing.daily_ramp.reviewed_limit"),
+}
 
 
 def allowed_edge(source: str, target: str) -> bool:

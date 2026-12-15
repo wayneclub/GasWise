@@ -5,8 +5,11 @@ from contextlib import AsyncExitStack, asynccontextmanager
 
 import httpx
 
+from gaswise.app.capabilities import register_capabilities
 from gaswise.app.runtime import ProviderOverrides, Services
 from gaswise.app.settings import Settings
+from gaswise.infrastructure.provider_runtime.budget import RequestBudget
+from gaswise.infrastructure.provider_runtime.egress import PooledGasBuddySession, PooledHTTPClient
 from gaswise.providers.gasbuddy.feed import GasBuddyFeedProvider
 from gaswise.providers.gasbuddy.http_session import GasBuddyHTTPSession
 from gaswise.providers.gasbuddy.web import GasBuddyWebProvider
@@ -15,7 +18,6 @@ from gaswise.providers.google.maps_web import MapsWebProvider
 from gaswise.providers.google.places import GoogleProvider
 from gaswise.providers.google.routes import MapsWebRouteProvider
 from gaswise.providers.http.curl_client import CurlHTTPClient
-from gaswise.providers.http.egress_pool import PooledGasBuddySession, PooledHTTPClient
 from gaswise.providers.http.parts import PartsHTTP
 from gaswise.providers.http.public import PublicHTTP
 from gaswise.providers.notifications.telegram import TelegramSender
@@ -28,7 +30,6 @@ from gaswise.providers.pricing.feed import HTTPPriceSource
 from gaswise.providers.pricing.registry import SourceRegistry
 from gaswise.providers.quality.top_tier import TopTierProvider
 from gaswise.providers.storage.postgres import PostgresPricingCache
-from gaswise.providers.storage.request_budget import RequestBudget
 from gaswise.providers.vehicles.catalog import VehicleProvider
 from gaswise.providers.vehicles.hertz import HertzProvider
 from gaswise.providers.vehicles.plate import AutoZonePlateProvider, PlateProvider
@@ -95,12 +96,12 @@ def gasbuddy_worker(settings: Settings):
     )
 
 
-async def egress_pool(settings: Settings, stack: AsyncExitStack, worker):
+async def egress_pool(settings: Settings, stack: AsyncExitStack):
     """Route GasBuddy, Maps and Waze through one shared, health-checked proxy pool."""
-    await worker.close()
     quarantine = {}
     proxies, health = settings.pricing_egress_proxies, settings.pricing_egress_health_file
-    worker = PooledGasBuddySession(proxies, session_seconds=settings.gasbuddy_session_seconds,
+    worker = PooledGasBuddySession(proxies, worker_factory=GasBuddyHTTPSession,
+                                   client_factory=CurlHTTPClient, session_seconds=settings.gasbuddy_session_seconds,
                                    health_file=health, quarantine=quarantine)
     maps_client = PooledHTTPClient(proxies, health_file=health, quarantine=quarantine)
     waze_client = PooledHTTPClient(proxies, health_file=health, quarantine=quarantine)
@@ -199,7 +200,6 @@ async def build_services(settings: Settings, overrides: ProviderOverrides):
         client = await stack.enter_async_context(
             httpx.AsyncClient(timeout=httpx.Timeout(15), limits=httpx.Limits(max_connections=30))
         )
-        maps_client = await stack.enter_async_context(httpx.AsyncClient(timeout=httpx.Timeout(15)))
         top_tier = TopTierProvider(client, settings.top_tier_cache_file, settings.top_tier_refresh_hours)
         if settings.top_tier_refresh_enabled:
             run_in_background(stack, top_tier.run())
@@ -227,10 +227,12 @@ async def build_services(settings: Settings, overrides: ProviderOverrides):
             else GoogleProvider(client, google_key) if settings.mode == "google"
             else None
         )
-        price_worker = gasbuddy_worker(settings)
-        waze_client = client
         if settings.pricing_egress_proxies:
-            price_worker, maps_client, waze_client = await egress_pool(settings, stack, price_worker)
+            price_worker, maps_client, waze_client = await egress_pool(settings, stack)
+        else:
+            maps_client = await stack.enter_async_context(httpx.AsyncClient(timeout=httpx.Timeout(15)))
+            price_worker = gasbuddy_worker(settings)
+            waze_client = client
         stack.push_async_callback(price_worker.close)
         web = GasBuddyWebProvider(
             client,
@@ -287,19 +289,21 @@ async def build_services(settings: Settings, overrides: ProviderOverrides):
                 )
                 run_in_background(stack, alerts.run())
 
-        smart = SmartService(
-            await store.snapshot_signing_key() if shared_cache is not None else secrets.token_bytes(32),
-            settings.mode,
+        caps = register_capabilities(
+            shared_cache=shared_cache, vehicles=vehicles, aaa=aaa, parts=parts,
             gasbuddy=web if settings.gasbuddy_web_enabled else None,
             google=google_prices,
             waze=waze,
             maps_web=maps_web if settings.maps_web_session_file and settings.mode != "demo" else None,
             router=live_router,
+        )
+        smart = SmartService(
+            await store.snapshot_signing_key() if shared_cache is not None else secrets.token_bytes(32),
+            settings.mode,
+            gasbuddy=caps.gasbuddy, google=caps.google, waze=caps.waze,
+            maps_web=caps.maps_web, router=caps.router, vehicles=caps.vehicles,
+            aaa=caps.aaa, gate=caps.gate, top_tier=top_tier,
             demo=provider or DemoProvider() if settings.mode == "demo" else None,
-            vehicles=vehicles,
-            top_tier=top_tier,
-            aaa=aaa,
-            shared_cache=shared_cache,
         )
         stack.push_async_callback(smart.close)
 
@@ -325,14 +329,14 @@ async def build_services(settings: Settings, overrides: ProviderOverrides):
             )
             run_in_background(stack, smart.hot_refresh.run())
         yield Services(
-            vehicles=vehicles,
+            vehicles=caps.vehicles,
             vin=vin,
             hertz=hertz,
-            parts=parts,
+            parts=caps.parts,
             plate=plate,
             google_prices=google_prices,
             locations=LocationProvider(maps_web),
-            aaa=aaa,
+            aaa=caps.aaa,
             maps_web=maps_web,
             waze=waze,
             gasbuddy_web=web,

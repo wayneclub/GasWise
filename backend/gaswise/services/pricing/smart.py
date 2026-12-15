@@ -31,13 +31,13 @@ from gaswise.domain.pricing.route_estimates import estimate_route
 from gaswise.domain.pricing.top_tier import tag_top_tier
 from gaswise.domain.vehicles.fuel_policy import check_vehicle_fuel, resolve_fuel_query
 from gaswise.infrastructure.observability import current
+from gaswise.infrastructure.provider_runtime.gate import SourceGate
 from gaswise.services.pricing.discovery import acquire
 from gaswise.services.pricing.progressive import ProgressiveSearchManager
 from gaswise.services.pricing.regional import address_region, benchmarks, match_benchmark
 from gaswise.services.pricing.search import SearchService
 from gaswise.services.pricing.shared_cache import cache_observations
 from gaswise.services.pricing.signer import SnapshotSigner
-from gaswise.services.pricing.source_gate import SourceGate
 from gaswise.services.pricing.source_merge import Collection, merge_sources
 from gaswise.services.pricing.station_comparison import add_station, retain_comparisons, search_stations
 
@@ -83,6 +83,8 @@ class SmartService:
         top_tier=None,
         aaa=None,
         shared_cache=None,
+        *,
+        gate: SourceGate | None = None,
     ):
         self.secret, self.mode = secret, mode
         self.gasbuddy, self.google, self.router, self.demo = gasbuddy, google, router, demo
@@ -92,7 +94,9 @@ class SmartService:
         self.top_tier = top_tier
         self.aaa = aaa
         self.base_collection = None
-        self.gate = SourceGate(shared_cache)
+        if gate is not None and shared_cache is not None:
+            raise ValueError("Pass the shared cache through the injected gate")
+        self.gate = gate if gate is not None else SourceGate(shared_cache)
         self.signer = SnapshotSigner(secret)
         self.progressive = ProgressiveSearchManager(self)
 
