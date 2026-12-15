@@ -3,6 +3,7 @@ import contextlib
 import logging
 import secrets
 from contextlib import AsyncExitStack, asynccontextmanager
+from contextvars import copy_context
 
 import httpx
 
@@ -11,6 +12,7 @@ from gaswise.app.runtime import ProviderOverrides, Services
 from gaswise.app.settings import Settings
 from gaswise.infrastructure.provider_runtime.budget import RequestBudget
 from gaswise.infrastructure.provider_runtime.egress import PooledGasBuddySession, PooledHTTPClient
+from gaswise.infrastructure.workload import background
 from gaswise.modules.acquisition.public.types import AcquisitionPorts
 from gaswise.modules.alerts.application.alerts import SmartAlerts
 from gaswise.modules.pricing.adapters.latest import LatestQuotes
@@ -52,7 +54,9 @@ from gaswise.services.pricing.smart import SmartService
 
 def run_in_background(stack: AsyncExitStack, coroutine):
     """Start a long-running task that is cancelled and awaited when the stack closes."""
-    task = asyncio.create_task(coroutine)
+    context = copy_context()
+    context.run(background.set, True)
+    task = asyncio.create_task(coroutine, context=context)
 
     async def stop():
         task.cancel()
@@ -110,6 +114,7 @@ async def egress_pool(settings: Settings, stack: AsyncExitStack):
     waze_client = PooledHTTPClient(proxies, health_file=health, quarantine=quarantine)
     stack.push_async_callback(maps_client.aclose)
     stack.push_async_callback(waze_client.aclose)
+    stack.push_async_callback(worker.close)  # The probe must stop before its sessions close.
 
     async def probe_forever():
         await asyncio.sleep(2)
@@ -236,7 +241,7 @@ async def build_services(settings: Settings, overrides: ProviderOverrides):
             maps_client = await stack.enter_async_context(httpx.AsyncClient(timeout=httpx.Timeout(15)))
             price_worker = gasbuddy_worker(settings)
             waze_client = client
-        stack.push_async_callback(price_worker.close)
+            stack.push_async_callback(price_worker.close)
         web = GasBuddyWebProvider(
             client,
             locator=selected if settings.mode == "google" else None,

@@ -119,9 +119,17 @@ One `api.operations.OperationRunner` is shared per app. Saturation returns 429 w
 
 The composition root injects `AcquisitionPorts` into the base, demand and patrol workers in `modules/acquisition/application/`. They use the same provider execution gate, cache and adapters as foreground search. The legacy pricing service files bind provider query schemas and the base catalog. The gate forwards foreground demand to the persistent scheduler. The services container owns status access independently of smart search. See [persistent demand](../caching/shared-pricing-cache.md#persistent-demand-driven-warming) for lease and retention rules.
 
+### Foreground capacity
+
+The API and workers run together. They share one PostgreSQL pool (2–10 connections), provider sessions and caches. `run_in_background` and the job decorator mark worker tasks and their children. The pool limits background checkouts to three, leaving seven available for requests. Foreground operations can use all ten. The background gate and pool checkout each time out after ten seconds.
+
+Before the first checkout of a job and before saving newly acquired prices, workers yield to foreground database activity until three milliseconds of quiet or a 50 ms deadline. This happens outside transactions. Lease renewals and releases still respect the slot limit. Background Maps and Waze requests take at most two of eight and one of two shared provider slots respectively. GasBuddy retains its separate background slot.
+
+Stale reads schedule at most eight distinct optional refreshes. Excess keys wait for a later read without a queued task or lease. Tasks start in an isolated context and claim inside the task. Optional refresh and base fetch deadlines are 180 and 600 seconds respectively. Shutdown cancels and awaits workers before their dependencies close. Interrupted deliveries can be retried, so external notification delivery remains at least once.
+
 ## Observability
 
-The ASGI middleware generates a fresh `X-Request-ID` and times the full response. A context variable carries per-request or per-job counters through concurrent calls. Smart searches record discovery, routes, averages and ranking. Base jobs time fetch and step. Provider counts measure gated loads, not the HTTP requests inside a load. The pool wrapper separates checkout time from SQL calls, excluding transaction control.
+The ASGI middleware generates a fresh `X-Request-ID` and times the full response. A context variable carries per-request or per-job counters through concurrent calls. Smart searches record discovery, routes, averages and ranking. Base jobs time fetch and step. Provider counts measure gated loads, not the HTTP requests inside a load. The pool wrapper separates admission plus checkout time from SQL calls, excluding transaction control.
 
 The container disables Uvicorn access logs. JSON metrics include generated IDs, fixed stages, numeric counters and exception classes. Empty polling cycles are sampled at 1/256. The lifespan task samples event-loop lag every 30 seconds. Production compose rotates container logs at 10 MB with three files. Use `scripts/diagnostics/host_resources.sh` manually on the host for resource auditing.
 

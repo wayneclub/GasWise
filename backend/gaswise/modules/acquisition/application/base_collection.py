@@ -130,7 +130,8 @@ class BaseCollectionWorker:
 
                     started = monotonic()
                     try:
-                        quotes = await self._fetch(job, purpose)
+                        async with asyncio.timeout(600):  # Leave time to finish the 15-minute lease.
+                            quotes = await self._fetch(job, purpose)
                     finally:
                         if metrics := current.get():
                             metrics.stages["fetch"] = (monotonic() - started) * 1000

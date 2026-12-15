@@ -11,6 +11,8 @@ from functools import wraps
 from time import perf_counter
 from uuid import uuid4
 
+from gaswise.infrastructure.workload import PoolAdmission, background, defer_checkout
+
 STAGES = {"discovery", "routes", "aaa_averages", "routes_and_averages", "ranking", "fetch", "step", "total"}
 KINDS = {"request", "base_collection", "inventory_patrol", "demand_refresh", "alerts", "collection_notifications",
          "refresh", "maintenance", "loop"}
@@ -76,6 +78,15 @@ def job(kind):
     def decorate(func):
         @wraps(func)
         async def observed(*args, **kwargs):
+            lane = background.set(True)
+            initial = defer_checkout.set(True)
+            try:
+                return await run(*args, **kwargs)
+            finally:
+                defer_checkout.reset(initial)
+                background.reset(lane)
+
+        async def run(*args, **kwargs):
             with measure(kind) as metrics:
                 start = perf_counter()
                 try:
@@ -147,14 +158,22 @@ class MeasuredPool:
 
     def __init__(self, pool):
         self.pool = pool
+        self.admission = PoolAdmission(pool.get_max_size())
 
     @asynccontextmanager
     async def acquire(self, **kwargs):
         start = perf_counter()
-        async with self.pool.acquire(**kwargs) as connection:
+        kwargs.setdefault("timeout", 10)
+        async with self.admission.enter(), self.pool.acquire(**kwargs) as connection:
             if metrics := current.get():
                 metrics.pool_ms += (perf_counter() - start) * 1000
-            yield MeasuredConnection(connection)
+            lane = int(background.get())
+            self.admission.checked_out[lane] += 1
+            self.admission.peak[lane] = max(self.admission.peak[lane], self.admission.checked_out[lane])
+            try:
+                yield MeasuredConnection(connection)
+            finally:
+                self.admission.checked_out[lane] -= 1
 
     def __getattr__(self, name):
         if name not in {"execute", "executemany", "fetch", "fetchval", "fetchrow"}:

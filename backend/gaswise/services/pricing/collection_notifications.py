@@ -36,6 +36,9 @@ class CollectionNotifications:
             else:
                 raise TelegramDeliveryError('notification_kind_invalid', 86400)
             message_id = await self.sender.send(text)
+        except asyncio.CancelledError:
+            await self.store.finish_collection_notice(notice['id'], owner, error="service_shutdown", retry_seconds=60)
+            raise
         except TelegramDeliveryError as error:
             if metrics := current.get():
                 metrics.failed(error)

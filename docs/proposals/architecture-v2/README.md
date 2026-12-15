@@ -196,7 +196,7 @@ Standard gate per package: `npm run preflight` and `npm run docs:check`; plus th
 | V2-04b | Acquisition module, lease fencing, decouple from `SmartService` | 04a | done |
 | V2-05 | Search workflow, trips, recommendation, recompute rules | 03, 04b | locally verified |
 | V2-06 | Vehicles, parts, alerts modules; signing-key rotation | 02 | locally verified |
-| V2-07 | Runtime roles and cross-process tests | 04b, 00b | todo |
+| V2-07 | Foreground reservation and worker scheduling | 04b, 00b | locally verified, host limits open |
 | V2-08 | Frontend layers and state ownership | 00 | todo (parallelizable) |
 | V2-09 | Performance verification | 05, 07, 08 | todo |
 | V2-10 | Extensibility proofs | 05, 06, 08 | todo |
@@ -218,7 +218,7 @@ Standard gate per package: `npm run preflight` and `npm run docs:check`; plus th
 
 **V2-06** — Vehicles, parts (fitment judgment in domain, scraping in adapters), alerts (cross-installation access test) modules; signing-key ids and rotation (D6). Done when: module tests pass; old snapshots verify across one rotation.
 
-**V2-07** — `GASWISE_ROLE`; split pools; single owner of sessions/browser workers; cross-process tests (runtime.md §3). Production default stays `all`; enabling split needs owner go-ahead. Done when: cross-process tests pass; contention target met on infra tier.
+**V2-07** — Follow the single-process policy in runtime.md §3. Reserve foreground capacity within one pool, bound background work, verify shutdown and test database coordination across a process crash. Measure contention, event-loop lag and memory. Deployment topology stays unchanged.
 
 **V2-08** — frontend.md §2–§5 in small commits (one slice per commit). Done when: frontend.md §6 acceptance passes.
 
@@ -236,7 +236,7 @@ Packages build on each other, so they are **not** independently revertible. Roll
 | Module API replacement | Facade or adapter keeps the old contract during transition |
 | Schema change | Expand → migrate → contract across separate deploys; the previous image MUST run on the expanded schema; no destructive down migrations |
 | New read model | Behind a flag, old path kept until verified in production |
-| Runtime split | Set `GASWISE_ROLE=all` |
+| Background admission | Revert the scheduling change. Pool ownership and schema are unchanged. |
 | Browser storage | Versioned upgrade + restore test from old backups; no DB renames |
 
 ## 8. Coordination protocol
@@ -254,7 +254,7 @@ Any agent (Claude, Codex, Cursor, Antigravity) MAY resume from this file and its
 ## Handover
 
 - Branch: `main`. Base commit: `5015bfa`. Latest V2 commit: see `git log -- docs/proposals/architecture-v2`.
-- Current state: **V2-00 through V2-04b complete, V2-05 and V2-06 locally verified**. Provider capability ports and runtime are wired.
+- Current state: **V2-00 through V2-04b complete, V2-05 through V2-07 locally verified with performance gates below**. Provider capability ports and runtime are wired.
 - V2-00 results:
   - Goldens: `backend/tests/golden/` (16 tests). Regenerate only for an intended change: `GASWISE_UPDATE_GOLDEN=1 uv run pytest tests/golden`. Smart goldens mask timestamps; domain goldens use a fixed clock. No fixture reaches decision `robust`.
   - Baseline: `cd backend && uv run python ../scripts/diagnostics/architecture_baseline.py --runs 50`.
@@ -282,4 +282,8 @@ Any agent (Claude, Codex, Cursor, Antigravity) MAY resume from this file and its
 - V2-05 local checks passed with unchanged goldens, 980 backend tests, 242 frontend tests and 16 gateway/analytics tests. The new client handles cancellation and unfamiliar states. Prior installed PWAs were not device-tested. Cancellation and supersession require explicit job IDs. See [smart search](../../specs/pricing/smart-search.md#progressive-jobs).
 - V2-05 local PostgreSQL, 20 batches, default quote path. Rerank 200 P95 67.51 ms with zero SQL and provider calls. Warm P95 38.91 ms with zero provider calls, 51.47 ms during collection (+32.3%, above target), cold 123.75 ms. This run excluded concurrent frontend checks. An earlier run overlapping those checks saw warm 199.33 ms and 457.55 ms during collection. No general latency improvement established. The owner-run pre-change live baseline was not collected.
 - V2-06 moved vehicle rules and selection, fitment judgment, product and manufacturer parsers, alert policy and delivery, and the vehicle and alert repositories. Local PostgreSQL tests cover installation isolation, legacy v1 snapshots, concurrent rotation, restart and retirement. Smart search and rerank goldens add only `key_id`. No production rotation was performed. See [snapshot signing](../../../infra/README.md#snapshot-signing).
-- Next action: V2-07 runtime roles, pool separation and cross-process tests. Recheck contention. Keep the production default at `all` and leave live verification with the owner.
+- V2-07 keeps one process and one pool per the working runtime §3. See [foreground capacity](../../architecture/core/service-architecture.md#foreground-capacity). A disposable PostgreSQL process test covers shared budget enforcement, exclusive claims, child termination and fenced recovery. No split deployment was enabled.
+- For repeatable contention checks, add `--contention-only --runs 60` to the V2-00b command, then repeat with `--overlap`. Warm and busy measurements alternate order within adjacent pairs. The second run starts each busy search during a simulated Maps response delay. The collector must complete every batch.
+- Local 60-pair P95 results in ms. Simultaneous start 24.10 idle → 25.31 busy (+5.0%), collector 86.00. Already fetching 20.08 → 21.39 (+6.5%), collector 57.20. Both had zero foreground provider calls. Peak warm checkouts were two foreground and one background. Four concurrent different-area searches can use all ten. Keep the pool maximum at ten.
+- Busy loop lag P95 at a 5 ms sampling interval was 0.83 and 0.46 ms respectively. Benchmark process peak RSS was 99.86 and 100.03 MiB. These are synthetic service measurements without a browser or HTTP server. §5.2 specifies no numerical memory or loop-lag thresholds. Production memory, tail latency and the absolute warm target vs 17.71 ms remain open for V2-09.
+- Next action: V2-08 frontend layers and state ownership per frontend.md.

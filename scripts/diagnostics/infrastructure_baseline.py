@@ -9,6 +9,8 @@ import argparse
 import asyncio
 import json
 import os
+import resource
+import sys
 from contextlib import AsyncExitStack, asynccontextmanager
 from time import perf_counter
 from urllib.parse import urlsplit
@@ -59,12 +61,14 @@ class Delayed:
         self.delay = delay
         self.failure = None
         self.calls = 0
+        self.started = asyncio.Event()
 
     def __getattr__(self, name):
         operation = getattr(self.provider, name)
 
         async def run(*args, **kwargs):
             self.calls += 1
+            self.started.set()
             await asyncio.sleep(self.delay)
             if self.failure:
                 raise ProviderUnavailableError(self.failure)
@@ -94,6 +98,28 @@ def rerank_request(service, snapshot):
                        options=RankOptions(strategy="best_value", time_value_per_hour="60"))
 
 
+@asynccontextmanager
+async def loop_lag(samples):
+    loop = asyncio.get_running_loop()
+    interval = .005
+    due = loop.time() + interval
+
+    def tick():
+        nonlocal due, handle
+        now = loop.time()
+        samples.append(max(0, now - due) * 1000)
+        due = now + interval
+        handle = loop.call_at(due, tick)
+
+    handle = loop.call_at(due, tick)
+    try:
+        yield
+    finally:
+        handle.cancel()
+        if loop.time() >= due:
+            samples.append((loop.time() - due) * 1000)
+
+
 async def benchmark(store, args):
     pool = store.pool
     providers = {name: Delayed(fake, args.delay_ms / 1000) for name, fake in {
@@ -109,8 +135,20 @@ async def benchmark(store, args):
     output = {"workload": vars(args), "postgres": await pool.fetchval("SHOW server_version"),
               "radius_meters": query.radius_meters, "scenarios": {}}
 
-    async def scenario(name, operation, *, reset=None, background=None):
+    async def batches(name, operation, *, reset=None, background=None):
         samples = []
+        lag = []
+        background_times = []
+        admission = pool.admission
+        peaks = [0, 0]
+
+        async def collect():
+            started = perf_counter()
+            try:
+                return await background()
+            finally:
+                background_times.append((perf_counter() - started) * 1000)
+
         scanned = 0
         for _ in range(args.runs):
             if reset:
@@ -118,56 +156,82 @@ async def benchmark(store, args):
                 if reset == COLD:
                     service.gate.cache.clear()
             before = await tuples_read(pool)
-            job = asyncio.create_task(background()) if background else None
-            with measure("benchmark") as metrics:
-                start = perf_counter()
-                async with asyncio.timeout(30):
-                    results = await operation()
-                elapsed = (perf_counter() - start) * 1000
-            if job and not await job:
-                raise RuntimeError("Background collector did not complete a job")
+            admission.peak[:] = [0, 0]  # Exclude the all-connection stats probes.
+            async with asyncio.timeout(30), asyncio.TaskGroup() as group:
+                if background:
+                    started = providers["maps_web"].started
+                    started.clear()
+                    job = group.create_task(collect())
+                    if args.overlap:
+                        # Measure a search arriving during an already admitted fetch.
+                        await started.wait()
+                with measure("benchmark") as metrics:
+                    start = perf_counter()
+                    async with loop_lag(lag):
+                        results = await operation()
+                    elapsed = (perf_counter() - start) * 1000
+                if background and not await job:
+                    raise RuntimeError("Background collector did not complete a job")
             await asyncio.gather(*cache.tasks)
+            peaks = list(map(max, peaks, admission.peak))
             scanned += await tuples_read(pool) - before
             samples.append({"ms": elapsed, "sql_ms": metrics.db_ms, "pool_ms": metrics.pool_ms,
                             "queries": metrics.queries, "providers": metrics.providers,
                             **{key: metrics.cache[key] for key in ("hit", "miss", "stale")}})
+            yield results[0]
         output["scenarios"][name] = {
             **{key: stats([sample[key] for sample in samples]) for key in samples[0]},
             "table_tuples_read_per_batch": round(scanned / args.runs, 2),
             "stations": [len(result.snapshot.stations) for result in results],
+            "peak_checkouts": {"foreground": peaks[0], "background": peaks[1]},
+            "loop_lag_ms": stats(lag) if lag else None,
+            "background_ms": stats(background_times) if background_times else None,
+            "process_peak_rss_mib": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss /
+                                          (1048576 if sys.platform == "darwin" else 1024), 2),
         }
-        return results[0]
+
+    async def scenario(name, operation, *, reset=None):
+        async for result in batches(name, operation, reset=reset):
+            pass
+        return result
 
     def search():
         return asyncio.gather(service.search(query))
 
     COLD = "DELETE FROM gaswise.query_cache"
     try:
-        cold = await scenario("cold", search, reset=COLD)
-        await scenario("partial", search, reset=COLD + " WHERE source = 'gasbuddy'")
-        await scenario("stale", search, reset="UPDATE gaswise.query_cache SET fresh_until = now() - interval '1s'")
-        request = rerank_request(service, cold.snapshot)
-        calls = sum(fake.calls for fake in providers.values())
-        await scenario("rerank_200", lambda: asyncio.gather(service.rerank(request)))
-        if sum(fake.calls for fake in providers.values()) != calls or output["scenarios"]["rerank_200"]["queries"]["max"]:
-            raise RuntimeError("Rerank issued external calls")
-        await scenario("same_area", lambda: asyncio.gather(*(service.search(query) for _ in areas)), reset=COLD)
-        await scenario("different_areas", lambda: asyncio.gather(*(service.search(q) for q in areas)), reset=COLD)
-        for failure in ("gasbuddy_timeout", "gasbuddy_http_unavailable"):
-            providers["gasbuddy"].failure = failure
-            result = await scenario(failure, search, reset=COLD)
-            if any(s.source.startswith("gasbuddy") for s in result.snapshot.stations):
-                raise RuntimeError("Unexpected quote from unavailable provider")
-        providers["gasbuddy"].failure = None
+        if not args.contention_only:
+            cold = await scenario("cold", search, reset=COLD)
+            await scenario("partial", search, reset=COLD + " WHERE source = 'gasbuddy'")
+            await scenario("stale", search, reset="UPDATE gaswise.query_cache SET fresh_until = now() - interval '1s'")
+            request = rerank_request(service, cold.snapshot)
+            calls = sum(fake.calls for fake in providers.values())
+            await scenario("rerank_200", lambda: asyncio.gather(service.rerank(request)))
+            if sum(fake.calls for fake in providers.values()) != calls or output["scenarios"]["rerank_200"]["queries"]["max"]:
+                raise RuntimeError("Rerank issued external calls")
+            await scenario("same_area", lambda: asyncio.gather(*(service.search(query) for _ in areas)), reset=COLD)
+            await scenario("different_areas", lambda: asyncio.gather(*(service.search(q) for q in areas)), reset=COLD)
+            for failure in ("gasbuddy_timeout", "gasbuddy_http_unavailable"):
+                providers["gasbuddy"].failure = failure
+                result = await scenario(failure, search, reset=COLD)
+                if any(s.source.startswith("gasbuddy") for s in result.snapshot.stations):
+                    raise RuntimeError("Unexpected quote from unavailable provider")
+            providers["gasbuddy"].failure = None
         await pool.execute(COLD)
         await search()
         bases = [key for key in BASES if key != "la"][:args.runs]
         ports = AcquisitionPorts(cache, service.gate, service.gasbuddy, service.maps_web, service.waze)
         collector = BaseCollection(ports, bases, cycle_request_budget=10000)
         await collector.initialize()
-        await scenario("warm", search)
-        await scenario("warm_with_collection", search, background=lambda: collector.step("maps"))
-        if output["scenarios"]["warm"]["providers"]["max"]:
+        # Adjacent pairs with alternating order reduce bias from host load drift.
+        idle = batches("warm", search)
+        busy = batches("warm_with_collection", search, background=lambda: collector.step("maps"))
+        for index in range(args.runs):
+            for stream in ((idle, busy) if index % 2 == 0 else (busy, idle)):
+                await anext(stream)
+        for stream in (idle, busy):
+            await anext(stream, None)  # Finalize per-scenario statistics.
+        if any(output["scenarios"][key]["providers"]["max"] for key in ("warm", "warm_with_collection")):
             raise RuntimeError("Warm search unexpectedly called a provider")
         return output
     finally:
@@ -179,6 +243,8 @@ async def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--quotes", choices=["off", "shadow", "on"], default="off")
     parser.add_argument("--runs", type=int, default=20)
+    parser.add_argument("--contention-only", action="store_true", help="Only run alternating warm and busy pairs")
+    parser.add_argument("--overlap", action="store_true", help="Start warm searches during an active Maps fetch")
     parser.add_argument("--delay-ms", type=int, default=20)
     parser.add_argument("--concurrency", type=int, default=4)
     args = parser.parse_args()

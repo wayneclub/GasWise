@@ -217,3 +217,66 @@ async def test_collection_report_forwards_window_and_preserves_public_errors():
     with pytest.raises(ProviderError) as caught:
         await cache.collection_report(now, now)
     assert caught.value is public_error
+
+
+async def test_optional_refresh_burst_is_bounded_and_shutdown_releases_claims():
+    store = Store()
+    cache = SharedPricingCache(store)
+    started = asyncio.Queue()
+
+    async def refresh():
+        await started.put(True)
+        await asyncio.Event().wait()
+
+    async def initial():
+        return []
+
+    keys = [str(index) for index in range(cache.refresh_capacity + 5)]
+    for key in keys:
+        await cache.get("waze", key, initial)
+    for record in store.entries.values():
+        record.fresh = False
+    async with asyncio.timeout(2):
+        await asyncio.gather(*(cache.get("waze", key, refresh) for key in keys * 2))
+        for _ in range(cache.refresh_capacity):
+            await started.get()
+        assert len(cache.tasks) == len(store.owners) == cache.refresh_capacity
+        await cache.close()
+    assert not cache.tasks and not cache.refreshing and not store.owners
+
+
+async def test_shutdown_before_optional_refresh_starts_does_not_claim_a_lease():
+    store = Store()
+    cache = SharedPricingCache(store)
+
+    async def initial():
+        return []
+
+    await cache.get("waze", "key", initial)
+    next(iter(store.entries.values())).fresh = False
+    await cache.get("waze", "key", initial)
+    await cache.close()
+    assert not store.owners and not cache.refreshing
+
+
+async def test_refresh_does_not_overwrite_original_search_cache_observations():
+    from gaswise.services.pricing.shared_cache import cache_observations
+
+    store = Store()
+    cache = SharedPricingCache(store)
+
+    async def load():
+        return []
+
+    await cache.get("waze", "key", load)
+    next(iter(store.entries.values())).fresh = False
+    observations = {}
+    token = cache_observations.set(observations)
+    try:
+        await cache.get("waze", "key", load)
+        await asyncio.gather(*cache.tasks)
+        assert observations["waze"]["state"] == "stale"
+        assert next(iter(store.entries.values())).fresh
+    finally:
+        cache_observations.reset(token)
+        await cache.close()

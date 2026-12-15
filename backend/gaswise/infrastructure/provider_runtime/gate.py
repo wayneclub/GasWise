@@ -30,6 +30,9 @@ class SourceGate(ProviderExecution):
         # the extra tiles simply queue. Per-source minute budgets still apply.
         self.source_slots = {"gasbuddy": asyncio.Semaphore(1), "maps": asyncio.Semaphore(8), "waze": asyncio.Semaphore(2), "aaa": asyncio.Semaphore(1)}
         self.background_gasbuddy_slot = asyncio.Semaphore(1)
+        # Background work also takes a shared source slot. Limit it before
+        # joining that queue so searches retain six Maps slots and one Waze slot.
+        self.background_slots = {"maps": asyncio.Semaphore(2), "waze": asyncio.Semaphore(1)}
         # Each station route is two dependent website requests. A live 20-route
         # search took ~5.3s at four slots; eight keeps the same bounded shortlist
         # but halves the number of waves. Routes are cached for 300s.
@@ -47,6 +50,10 @@ class SourceGate(ProviderExecution):
         with acquisition(purpose=purpose):
             if slot is None:
                 return await call()
+            limit = self.background_slots.get(source) if background_acquisition.get() else None
+            if limit is not None:
+                async with limit, slot:
+                    return await call()
             async with slot:
                 return await call()
 

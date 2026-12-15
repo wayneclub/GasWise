@@ -100,7 +100,7 @@ class SmartAlerts:
             payload = self._opportunity_payload(candidate, decision) if decision.action != "ignore" else None
             await self.store.finish_alert_candidate(candidate["watch_id"], owner,
                                                     candidate["observation_key"], payload, decision.action)
-        except Exception:
+        except (Exception, asyncio.CancelledError):
             await self.store.release_alert_candidate(candidate["watch_id"], owner)
             raise
         return True
@@ -156,12 +156,16 @@ class SmartAlerts:
             if isinstance(payload, str):
                 import json
                 payload = json.loads(payload)
-            await self.sender.send(subscription, dict(payload))
+            async with asyncio.timeout(60):
+                await self.sender.send(subscription, dict(payload))
+        except asyncio.CancelledError:
+            await self.store.finish_alert_notice(notice["id"], notice["lease_owner"], retry=True)
+            raise
         except PushEndpointGone as exc:
             if metrics := current.get():
                 metrics.failed(exc)
             await self.store.finish_alert_notice(notice["id"], notice["lease_owner"], permanent=True)
-        except (PushDeliveryError, ValueError, KeyError) as exc:
+        except (PushDeliveryError, ValueError, KeyError, TimeoutError) as exc:
             if metrics := current.get():
                 metrics.failed(exc)
             await self.store.finish_alert_notice(notice["id"], notice["lease_owner"], retry=True)

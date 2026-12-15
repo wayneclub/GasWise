@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import logging
 import uuid
-from contextvars import ContextVar
+from contextvars import Context, ContextVar
 from datetime import datetime
 from time import monotonic
 
@@ -20,6 +20,7 @@ from gaswise.domain.pricing.cache_policy import prune_quotes
 from gaswise.domain.pricing.cache_port import PricingCacheStore
 from gaswise.domain.pricing.collection_errors import safe_failure_code
 from gaswise.infrastructure.observability import cache_event, current, job, measure, provider_call
+from gaswise.infrastructure.workload import background, defer_checkout
 from gaswise.services.pricing.quote_projection import QuoteReader
 from gaswise.shared.store import store_call as store_call
 
@@ -46,6 +47,8 @@ class SharedPricingCache:
         self.shadow = shadow
         self.store, self.fresh_seconds = store, fresh_seconds
         self.tasks = set()
+        self.refreshing = set()
+        self.refresh_capacity = 8
         self.closed = False
 
     async def nearby_inventory(self, origin, radius):
@@ -91,11 +94,18 @@ class SharedPricingCache:
         if record and record.usable and not wait_refresh:
             cache_event("stale")
             record_check(source, record.fetched_at, "stale")
-            owner = uuid.uuid4().hex
-            if not self.closed and await store_call(self.store.claim(key, source, owner)):
-                task = asyncio.create_task(self._background(source, key, owner, operation))
+            # Optional work has no unbounded queue. Claim inside the task so
+            # shutdown before its first instruction cannot strand a DB lease.
+            if not self.closed and key not in self.refreshing and len(self.refreshing) < self.refresh_capacity:
+                self.refreshing.add(key)
+                task = asyncio.create_task(self._background(source, key, operation), context=Context())
                 self.tasks.add(task)
-                task.add_done_callback(self.tasks.discard)
+
+                def finished(done):
+                    self.tasks.discard(done)
+                    self.refreshing.discard(key)
+
+                task.add_done_callback(finished)
             return self.decode(source, record.payload, stale=True), True
         cache_event("miss")
         owner = uuid.uuid4().hex
@@ -137,6 +147,10 @@ class SharedPricingCache:
                 [station.model_dump(mode="json") for station in value]
                 if source == "waze" else value.model_dump(mode="json")
             )
+            # A search may have arrived during upstream I/O. Yield before
+            # starting the ingestion transaction, never while holding locks.
+            if background.get():
+                defer_checkout.set(True)
             checked_at = await store_call(self.store.save(key, source, owner, payload, self.fresh_seconds))
             if checked_at is None:
                 raise ProviderError("shared_pricing_refresh_lease_lost")
@@ -166,12 +180,15 @@ class SharedPricingCache:
                 return
 
     @job("refresh")
-    async def _background(self, source, key, owner, operation):
-        # Tasks inherit the foreground caller's context. Revalidation is optional
-        # background work and must not consume foreground or reserved allowance.
+    async def _background(self, source, key, operation):
+        # A fresh context isolates mutable request observations. Revalidation
+        # must not consume foreground or reserved allowance.
         with acquisition(background=True, mandatory=False, purpose="revalidation"):
             try:
-                await self._load(source, key, owner, operation)
+                owner = uuid.uuid4().hex
+                if await store_call(self.store.claim(key, source, owner)):
+                    async with asyncio.timeout(180):
+                        await self._load(source, key, owner, operation)
             except Exception as exc:
                 if metrics := current.get():
                     metrics.failed(exc)
