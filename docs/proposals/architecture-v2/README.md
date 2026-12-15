@@ -1,6 +1,6 @@
 # Architecture V2 — Domain-first Modular Monolith
 
-> Status: active work. Last updated: 2026-12-13.
+> Status: active work. Last updated: 2026-12-15.
 
 Base commit: `5015bfa`. Scope: backend, frontend, data, runtime. This is a **staged redesign**, not a rewrite: module boundaries, data ownership and execution boundaries change; validated algorithms, provider parsers, data, tests and privacy safeguards are kept and moved.
 
@@ -99,7 +99,7 @@ Small modules MAY omit layers they do not need.
 | workflows | any module's public surface |
 | app | everything |
 
-Rules (enforced by `tests/app/test_architecture.py`, including function-local imports):
+Rules (enforced by `tests/app/test_package_boundaries.py`, including function-local imports):
 
 - Cross-module imports go only to `modules.<other>.public.{types,queries,commands}`; nothing else in another module is importable.
 - `public/types.py` holds plain data (dataclasses/pydantic) and MUST NOT import `application` or `adapters`. A `domain/` package may import another module's `public.types` only.
@@ -189,7 +189,7 @@ Standard gate per package: `npm run preflight` and `npm run docs:check`; plus th
 | --- | --- | --- | --- |
 | V2-00 | Audit and deterministic baseline | — | done |
 | V2-00b | Observability baseline and infrastructure benchmark | 00 | todo |
-| V2-01 | Module skeleton, public-surface layout and dependency tests | 00 | todo (awaiting revision 2 approval) |
+| V2-01 | Module skeleton, public-surface layout and dependency tests | 00 | done |
 | V2-02 | Typed repositories, unit of work, migration runner | 01 | todo |
 | V2-03 | Stations and pricing pipeline (`quotes` read path behind flag, aliases) | 02, 00b | todo |
 | V2-04a | Provider runtime consolidation | 02 | todo |
@@ -254,7 +254,7 @@ Any agent (Claude, Codex, Cursor, Antigravity) MAY resume from this file and its
 ## Handover
 
 - Branch: `main`. Base commit: `5015bfa`. Latest V2 commit: see `git log -- docs/proposals/architecture-v2`.
-- Current state: **revision 2 written** (design review incorporated; data, runtime, frontend specs added). V2-00 done. Nothing in progress.
+- Current state: **V2-00 and V2-01 complete**. The eight module surfaces are empty. The dependency checks require no legacy exceptions. Runtime behavior is unchanged.
 - V2-00 results:
   - Goldens: `backend/tests/golden/` (16 tests). Regenerate only for an intended change: `GASWISE_UPDATE_GOLDEN=1 uv run pytest tests/golden`. Smart goldens mask timestamps; domain goldens use a fixed clock. No fixture reaches decision `robust`.
   - Baseline: `cd backend && uv run python ../scripts/diagnostics/architecture_baseline.py --runs 50`.
@@ -269,4 +269,4 @@ Any agent (Claude, Codex, Cursor, Antigravity) MAY resume from this file and its
 - Revision 2 audits (read-only, folded into the specs): data/transactions, runtime/privacy/CI, frontend state.
 - Known issues: `ruff check ../scripts` has 35 pre-existing errors; CI lints only `gaswise tests`; AGENTS.md command drifts from CI. Out of V2 scope.
 - Open decisions needing the owner: D1 (history retention), D5 (multi-instance API). Others have defaults.
-- Next action: owner approves revision 2 (or edits §3.3 matrix / §4 defaults). Then start **V2-00b** and **V2-01** in parallel (disjoint scopes: 00b = `api/` middleware + `infrastructure/observability` + `scripts/diagnostics`; 01 = new empty packages + `tests/app/test_architecture.py`). V2-08 may start in parallel.
+- Next action: V2-00b observability and infrastructure baseline. Review pending edits in runtime.md before implementation. V2-02 can proceed independently after reviewing data.md.

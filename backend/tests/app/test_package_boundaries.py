@@ -83,3 +83,103 @@ def test_all_backend_imports_are_acyclic_and_independent_of_frontend():
         done.add(module)
     for module in graph:
         visit(module, [])
+
+
+# Architecture V2 §3.3. Existing legacy layers retain their direction checks above.
+QUERIES = {"types", "queries"}
+INGESTION = {"types", "commands"}
+PUBLIC_EDGES = {
+    "stations": {},
+    "vehicles": {},
+    "trips": {},
+    "pricing": {"stations": QUERIES},
+    "recommendation": {"pricing": {"types"}, "trips": {"types"}, "vehicles": {"types"}},
+    "parts": {"vehicles": QUERIES},
+    "alerts": {"pricing": QUERIES, "stations": QUERIES},
+    "acquisition": {"pricing": INGESTION, "stations": INGESTION},
+}
+LEGACY = {"api", "services", "providers", "domain"}
+# No V2 file currently needs a legacy dependency. Remove exceptions with their facade.
+LEGACY_EXCEPTIONS: set[tuple[str, str]] = set()
+
+
+def allowed_edge(source: str, target: str) -> bool:
+    root, owner, layer, surface, *_ = (source + "....").split(".")
+    dest, peer, section, name, *_ = (target + "....").split(".")
+    if root == "app":
+        return True
+    if root in {"infrastructure", "shared", "workflows", "modules"}:
+        if dest in LEGACY:
+            return (source, target) in LEGACY_EXCEPTIONS
+        if dest in {"app", "main"}:
+            return False
+        if root != "workflows" and dest == "workflows":
+            return False
+    if root == "modules":
+        if dest == "contracts":
+            return layer == "api"
+        if layer == "domain" and dest == "infrastructure":
+            return False
+    if dest != "modules":
+        return True
+    if root == "modules" and owner == peer:
+        if layer in {"domain", "public"}:
+            return section == "domain" or (section == "public" and name == "types")
+        return True
+    if section != "public" or peer not in PUBLIC_EDGES:
+        return False
+    if root == "workflows":
+        return name in {"types", "queries", "commands"}
+    if root != "modules" or (layer in {"domain", "public"} and name != "types"):
+        return False
+    return name in PUBLIC_EDGES.get(owner, {}).get(peer, set())
+
+
+def project_imports(source: str, code: str):
+    package = "gaswise." + source.rpartition(".")[0]
+    for node in ast.walk(ast.parse(code)):
+        if isinstance(node, ast.ImportFrom):
+            base = importlib.util.resolve_name("." * node.level + (node.module or ""), package)
+            targets = [f"{base}.{alias.name}" for alias in node.names]
+        elif isinstance(node, ast.Import):
+            targets = [alias.name for alias in node.names]
+        else:
+            continue
+        for target in targets:
+            if target.startswith("gaswise."):
+                yield node.lineno, target.removeprefix("gaswise.")
+
+
+def test_v2_boundaries():
+    violations = []
+    used = set()
+    for owner in PUBLIC_EDGES:
+        for name in ("types", "queries", "commands"):
+            assert (PACKAGE / "modules" / owner / "public" / f"{name}.py").is_file()
+    for path in PACKAGE.rglob("*.py"):
+        source = ".".join(path.relative_to(PACKAGE).with_suffix("").parts)
+        if source.startswith("modules.") and source != "modules.__init__":
+            assert source.split(".")[1] in PUBLIC_EDGES, source
+        for line, target in project_imports(source, path.read_text()):
+            if not allowed_edge(source, target):
+                violations.append(f"{source}:{line} -> {target}")
+            used.add((source, target))
+    assert not violations, "\n".join(violations)
+    assert not LEGACY_EXCEPTIONS - used
+
+
+@pytest.mark.parametrize("source, statement, expected", [
+    ("modules.pricing.application.read", "from gaswise.modules.stations.public import queries", True),
+    ("modules.pricing.application.read", "import gaswise.modules.trips.public.types", False),
+    ("modules.pricing.domain.cost", "from ..application import read", False),
+    ("modules.pricing.domain.cost", "from ...stations.public.queries import Lookup", False),
+    ("modules.pricing.public.types", "from ..adapters import db", False),
+    ("infrastructure.db", "from gaswise import modules", False),
+    ("workflows.search", "from gaswise.modules.pricing.domain import cost", False),
+    ("modules.acquisition.application.run", "from ...pricing.public.commands import Ingest", True),
+    ("modules.recommendation.domain.rank", "from ...pricing.public.types import Quote", True),
+])
+def test_v2_local_imports(source, statement, expected):
+    [(line, target)] = project_imports(source, f"def run():\n    {statement}")
+    assert line == 2
+    assert allowed_edge(source, target) is expected

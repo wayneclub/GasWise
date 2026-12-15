@@ -1,6 +1,6 @@
 # Python package structure and extension
 
-> Status: current. Last updated: 2026-12-13.
+> Status: current. Last updated: 2026-12-15.
 
 GasWise organizes Python source by responsibility, then by domain or upstream source. The package root contains only `main.py` and `__init__.py`. `gaswise.main:app` remains the deployment entry point.
 
@@ -8,6 +8,10 @@ GasWise organizes Python source by responsibility, then by domain or upstream so
 backend/
 ├── gaswise/
 │   ├── main.py
+│   ├── modules/                # Empty V2 public surfaces (types, queries, commands)
+│   ├── workflows/              # Reserved for cross-module orchestration
+│   ├── infrastructure/         # Reserved for technical services
+│   ├── shared/                 # Reserved for shared primitives
 │   ├── app/                    # Settings, dependency container, composition/lifecycle
 │   ├── api/                    # HTTP routes (system, recommendations, smart, sources, history, alerts, locations, vehicles, parts, quality, operations)
 │   ├── contracts/              # Common, alerts, offline, pricing, quality, smart, sources, vehicles and parts schemas
