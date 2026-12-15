@@ -1,5 +1,5 @@
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -199,3 +199,21 @@ async def test_failed_owner_does_not_make_other_sources_wait_for_a_result_that_w
     assert caught.value.cache_hit
     assert calls == [1]
     await cache.close()
+
+
+async def test_collection_report_forwards_window_and_preserves_public_errors():
+    now = datetime.now(UTC)
+    window = (now - timedelta(hours=24), now)
+    public_error = ProviderError("shared_pricing_refresh_pending")
+
+    class ReportStore:
+        async def collection_report(self, start, end):
+            if start == end:
+                raise public_error
+            return {"start": start, "end": end}
+
+    cache = SharedPricingCache(ReportStore())
+    assert await cache.collection_report(*window) == {"start": window[0], "end": window[1]}
+    with pytest.raises(ProviderError) as caught:
+        await cache.collection_report(now, now)
+    assert caught.value is public_error

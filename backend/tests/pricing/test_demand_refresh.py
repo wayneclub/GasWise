@@ -16,9 +16,7 @@ class DurableCache:
         self.jobs = {}
         self.calls = []
         self.budget = {"used": 0, "background_used": 0, "background_day_used": 0}
-
-    async def _db(self, method, *args):
-        return await getattr(self, method)(*args)
+        self.store = self
 
     async def observe_warm_query(self, key, source, raw_key, interval, request_cost=1):
         job = self.jobs.setdefault(key, {"key": key, "source": source, "raw_key": raw_key,

@@ -4,6 +4,9 @@ from datetime import datetime, time, timedelta
 
 from gaswise.domain.pricing.collection_reporting import LOCAL_ZONE, completion, safe_metrics
 
+from .provider_runtime import ProviderRuntimeRepository
+from .unit_of_work import UnitOfWork
+
 
 def next_local_midnight(clock):
     tomorrow = clock.astimezone(LOCAL_ZONE).date() + timedelta(days=1)
@@ -57,12 +60,15 @@ class CollectionEvents:
         return outcome, reason
 
     async def finish_collection_attempt(self, job_id, owner, delay, error, quotes, stations, info=None):
-        async with self.pool.acquire() as connection, connection.transaction():
+        async with UnitOfWork(self.pool).transaction() as connection:
             # Same lock order as claims: source first, then job. Never lock during HTTP.
             if completion(error)[0] == 'failure':
                 source = await connection.fetchval('SELECT source FROM gaswise.base_collection_jobs WHERE id=$1', job_id)
-                await connection.fetchrow('SELECT source FROM gaswise.source_limits WHERE source=$1 FOR UPDATE', source)
-            row = await connection.fetchrow('SELECT *,now() AS clock FROM gaswise.base_collection_jobs WHERE id=$1 AND lease_owner=$2 FOR UPDATE', job_id, owner)
+                await ProviderRuntimeRepository.lock_source(connection, source)
+            row = await connection.fetchrow("""
+                SELECT *,now() AS clock FROM gaswise.base_collection_jobs
+                WHERE id=$1 AND lease_owner=$2 AND lease_until > now() FOR UPDATE
+            """, job_id, owner)
             if row is None:
                 return False
             job = dict(row)
@@ -85,9 +91,7 @@ class CollectionEvents:
                 retry_at = next_local_midnight(job['clock'])
             outcome, reason = await self._append_collection_run(connection, job, owner, error, quotes, stations, info, retry_at)
             if outcome == 'failure':
-                await connection.execute("""UPDATE gaswise.source_limits SET last_collection_failure_at=now(),
-                    daily_review_at=CASE WHEN adaptive_daily_limit IS NULL THEN daily_review_at ELSE now() END,
-                    daily_review_requests=0 WHERE source=$1""", job['source'])
+                await ProviderRuntimeRepository.record_collection_failure(connection, job['source'])
                 # Cross-source cascade: when GasBuddy fails for a city, accelerate peer sources
                 # (maps, waze) in the same area so fresh quotes fill the coverage gap promptly.
                 if job.get('source') == 'gasbuddy' and job.get('base'):

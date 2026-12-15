@@ -9,7 +9,9 @@ from gaswise.domain.pricing.acquisition_context import (
     acquisition,
 )
 from gaswise.domain.pricing.background_policy import optional_allowance
+from gaswise.domain.pricing.cache_port import PatrolStore
 from gaswise.infrastructure.observability import job
+from gaswise.services.pricing.shared_cache import store_call
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +19,7 @@ logger = logging.getLogger(__name__)
 class InventoryPatrol:
     def __init__(self, service, daily_limit=100):
         self.service, self.cache, self.daily_limit = service, service.shared_cache, daily_limit
+        self.store: PatrolStore = self.cache.store
 
     @job("inventory_patrol")
     async def step(self):
@@ -27,7 +30,7 @@ class InventoryPatrol:
                 or sum(usage.get(key,0) for key in ('demand','revalidation')) >= optional_allowance(daily)):
             return False
         owner = uuid.uuid4().hex
-        job = await self.cache._db('claim_inventory_patrol', owner)
+        job = await store_call(self.store.claim_inventory_patrol(owner))
         if job is None:
             return False
         success = False
@@ -42,7 +45,7 @@ class InventoryPatrol:
                 success = True
                 return True
         finally:
-            await self.cache._db('finish_inventory_patrol', job, owner, success)
+            await store_call(self.store.finish_inventory_patrol(job, owner, success))
 
     async def run(self):
         while True:

@@ -263,3 +263,85 @@ async def test_base_jobs_upsert_in_one_batch_and_merged_maps_job_inherits_schedu
     finally:
         await store.pool.execute("DELETE FROM gaswise.base_collection_jobs WHERE base LIKE 'integration_%'")
         await store.pool.close()
+
+
+async def test_ingestion_rolls_back_cache_inventory_and_observations_together(monkeypatch):
+    store = await PostgresPricingCache.connect(os.environ["GASWISE_TEST_DATABASE_URL"])
+    source = "integration_" + uuid.uuid4().hex
+    key = hashlib.sha256(source.encode()).hexdigest()
+    payload = {"prices": [{
+        "source": source, "id": "one", "location": {"lat": 34, "lng": -118},
+        "fuel_type": "regular", "payment_type": "cash", "price_per_gallon": "4.10",
+        "fetched_at": datetime.now(UTC).isoformat(),
+    }]}
+    tables = ("stations", "quotes", "quote_history", "quote_daily")
+    write = store.pricing.write_observations
+
+    async def fail_after_write(connection, prices, history):
+        await write(connection, prices, history)
+        for table in tables:
+            assert await connection.fetchval(f"SELECT count(*) FROM gaswise.{table} WHERE source=$1", source) == 1
+        raise RuntimeError("injected ingestion failure")
+
+    try:
+        assert await store.claim(key, source, "owner")
+        with monkeypatch.context() as patch:
+            patch.setattr(store.pricing, "write_observations", fail_after_write)
+            with pytest.raises(RuntimeError, match="injected ingestion failure"):
+                await store.save(key, source, "owner", payload, 900)
+        assert await store.pool.fetchval(
+            "SELECT payload IS NULL AND lease_owner='owner' FROM gaswise.query_cache WHERE key=$1", key
+        )
+        for table in tables:
+            assert await store.pool.fetchval(f"SELECT count(*) FROM gaswise.{table} WHERE source=$1", source) == 0
+        assert await store.save(key, source, "owner", payload, 900)
+    finally:
+        await store.pool.execute("DELETE FROM gaswise.query_cache WHERE key=$1", key)
+        for table in tables:
+            await store.pool.execute(f"DELETE FROM gaswise.{table} WHERE source=$1", source)
+        await store.close()
+
+
+async def test_base_job_completion_rolls_back_journal_and_limits_and_rejects_expired_owner(monkeypatch):
+    store = await PostgresPricingCache.connect(os.environ["GASWISE_TEST_DATABASE_URL"])
+    job = "integration_" + uuid.uuid4().hex
+    runtime = type(store.runtime)
+    record_failure = runtime.record_collection_failure
+
+    async def fail_after_limits(connection, source):
+        await record_failure(connection, source)
+        assert await connection.fetchval(
+            "SELECT last_collection_failure_at FROM gaswise.source_limits WHERE source=$1", source
+        )
+        assert await connection.fetchval("SELECT count(*) FROM gaswise.collection_runs WHERE job_id=$1", job) == 1
+        raise RuntimeError("injected completion failure")
+
+    try:
+        await store.pool.execute("INSERT INTO gaswise.source_limits(source) VALUES($1)", job)
+        await store.pool.execute("""
+            INSERT INTO gaswise.base_collection_jobs(id,base,source,fuel,descriptor)
+            VALUES($1,$1,$1,'regular','{}')
+        """, job)
+        assert await store.claim_base_job("owner", [job]) == job
+        with monkeypatch.context() as patch:
+            patch.setattr(runtime, "record_collection_failure", staticmethod(fail_after_limits))
+            with pytest.raises(RuntimeError, match="injected completion failure"):
+                await store.finish_base_job(job, "owner", 60, "collection_failed", 0, 0)
+        assert await store.pool.fetchval(
+            "SELECT last_collection_failure_at FROM gaswise.source_limits WHERE source=$1", job
+        ) is None
+        assert await store.pool.fetchval(
+            "SELECT lease_owner FROM gaswise.base_collection_jobs WHERE id=$1", job
+        ) == "owner"
+        await store.pool.execute("UPDATE gaswise.base_collection_jobs SET lease_until=now() WHERE id=$1", job)
+        assert not await store.finish_base_job(job, "owner", 60, None, 1, 1)
+        assert await store.pool.fetchval("SELECT count(*) FROM gaswise.collection_runs WHERE job_id=$1", job) == 0
+    finally:
+        await store.pool.execute("""
+            DELETE FROM gaswise.collection_notifications
+            WHERE dedupe_key IN (SELECT 'run:'||id FROM gaswise.collection_runs WHERE job_id=$1)
+        """, job)
+        await store.pool.execute("DELETE FROM gaswise.collection_runs WHERE job_id=$1", job)
+        await store.pool.execute("DELETE FROM gaswise.base_collection_jobs WHERE id=$1", job)
+        await store.pool.execute("DELETE FROM gaswise.source_limits WHERE source=$1", job)
+        await store.close()

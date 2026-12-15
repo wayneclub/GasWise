@@ -24,6 +24,7 @@ backend/
 │   │   ├── pricing/            # Search, smart, source gate and merge, progressive jobs, base/demand/hot collection, shared cache, alerts, signer
 │   │   └── vehicles/           # Vehicle/VIN/plate selection and fuel assessment
 │   └── providers/
+│       ├── storage/            # PostgreSQL repositories, transaction scopes and migrations
 │       ├── pricing/            # Registry, aggregation, generic feeds, demo and AAA
 │       ├── gasbuddy/           # Feed/web adapters, sessions, optional browser
 │       ├── google/             # Places, Maps website prices, routes, session renewal

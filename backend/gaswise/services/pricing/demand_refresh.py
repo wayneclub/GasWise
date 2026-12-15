@@ -13,9 +13,11 @@ from gaswise.domain.pricing.acquisition_context import (
     background_acquisition,
 )
 from gaswise.domain.pricing.background_policy import optional_allowance, warming_interval
+from gaswise.domain.pricing.cache_port import DemandStore
 from gaswise.domain.pricing.collection_errors import safe_failure_code
 from gaswise.infrastructure.observability import current, job
 from gaswise.services.pricing.hot_refresh import SourcePace
+from gaswise.services.pricing.shared_cache import store_call
 
 logger = logging.getLogger(__name__)
 QUERY_MODELS = {"gasbuddy": GasBuddySearch, "maps": MapsWebSearch, "waze": GooglePriceSearch}
@@ -30,6 +32,7 @@ class DemandQueryRefresh:
     def __init__(self, service, *, interval=900, limits=None, daily_limit=100, clock=monotonic):
         self.service = service
         self.cache = service.shared_cache
+        self.store: DemandStore = self.cache.store
         self.interval = interval
         self.limits = limits or {"gasbuddy": 12, "maps": 60, "waze": 20}
         self.daily_limit = daily_limit
@@ -47,7 +50,7 @@ class DemandQueryRefresh:
         cost = (1 + query.max_pages) if source == "gasbuddy" else 1 + query.detail_limit if source == "maps" else 3
         key = hashlib.sha256(("pricing-v1:" + raw_key).encode()).hexdigest()
         try:
-            await self.cache._db("observe_warm_query", key, source, raw_key, self.interval, cost)
+            await store_call(self.store.observe_warm_query(key, source, raw_key, self.interval, cost))
         except Exception:
             logger.warning("Public pricing demand registration unavailable for %s", source)
 
@@ -77,7 +80,7 @@ class DemandQueryRefresh:
         if not available:
             return False
         owner = uuid.uuid4().hex
-        job = await self.cache._db("claim_warm_query", owner, available)
+        job = await store_call(self.store.claim_warm_query(owner, available))
         if job is None:
             return False
         source = job["source"]
@@ -87,7 +90,7 @@ class DemandQueryRefresh:
         try:
             with acquisition(background=True, purpose="demand"):
                 try:
-                    plan = await self.cache._db("warming_plan", source)
+                    plan = await store_call(self.store.warming_plan(source))
                     daily = (await self.cache.budget_state(source)).get("daily_limit") or self.daily_limit
                     delay = warming_interval(self.interval, cost, plan["request_cost"], daily)
                     query = QUERY_MODELS[source].model_validate_json(query_payload(source, job["raw_key"]))
@@ -127,17 +130,17 @@ class DemandQueryRefresh:
         finally:
             # Finishing a background job deliberately does not touch request time
             # or retention. Only a new foreground observation renews those.
-            await self.cache._db("finish_warm_query", job["key"], owner, delay, error)
+            await store_call(self.store.finish_warm_query(job["key"], owner, delay, error))
             if error is None:
                 pace.not_before = self.clock() + max(60, 86400 * cost / max(1, optional_allowance(daily)))
         return True
 
     async def status(self):
-        counts = await self.cache._db("warm_query_status")
+        counts = await store_call(self.store.warm_query_status())
         sources = {}
         for source, pace in self.paces.items():
             state = await self.cache.budget_state(source)
-            plan = await self.cache._db("warming_plan", source)
+            plan = await store_call(self.store.warming_plan(source))
             daily = state.get("daily_limit") or self.daily_limit
             sources[source] = {
                 **state,

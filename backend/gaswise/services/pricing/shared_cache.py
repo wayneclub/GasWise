@@ -4,7 +4,9 @@ import asyncio
 import hashlib
 import logging
 import uuid
+from collections.abc import Awaitable
 from contextvars import ContextVar
+from datetime import datetime
 from time import monotonic
 
 from pydantic import TypeAdapter
@@ -36,6 +38,16 @@ def record_check(source, fetched_at, state):
     }
 
 
+async def store_call[T](operation: Awaitable[T]) -> T:
+    """Expose provider failures while keeping underlying database diagnostics private."""
+    try:
+        return await operation
+    except ProviderError:
+        raise
+    except Exception:
+        raise ProviderError("shared_pricing_cache_unavailable") from None
+
+
 class SharedPricingCache:
     def __init__(self, store: PricingCacheStore, fresh_seconds=900):
         self.store, self.fresh_seconds = store, fresh_seconds
@@ -43,25 +55,22 @@ class SharedPricingCache:
         self.closed = False
 
     async def nearby_inventory(self, origin, radius):
-        return await self._db("nearby_inventory", origin, radius)
+        return await store_call(self.store.nearby_inventory(origin, radius))
 
     async def price_history(self, canonical_id, source, station_id, fuel_type, days):
         if not hasattr(self.store, "price_history"):
             raise ProviderError("price_history_unavailable")
-        return await self._db("price_history", canonical_id, source, station_id, fuel_type, days)
+        return await store_call(self.store.price_history(canonical_id, source, station_id, fuel_type, days))
 
     async def payment_history(self, stations):
         if not hasattr(self.store, "payment_history"):
             return {}
-        return await self._db("payment_history", list({s.canonical_id for s in stations if s.canonical_id}), list({s.fuel_type for s in stations}))
+        ids = list({s.canonical_id for s in stations if s.canonical_id})
+        fuels = list({s.fuel_type for s in stations})
+        return await store_call(self.store.payment_history(ids, fuels))
 
-    async def _db(self, method, *args):
-        try:
-            return await getattr(self.store, method)(*args)
-        except ProviderError:
-            raise
-        except Exception:
-            raise ProviderError("shared_pricing_cache_unavailable") from None
+    async def collection_report(self, start: datetime, end: datetime) -> dict:
+        return await store_call(self.store.collection_report(start, end))
 
     def decode(self, source, payload, stale=False):
         codec = CODECS[source]
@@ -75,7 +84,7 @@ class SharedPricingCache:
     async def get(self, source, raw_key, operation, *, wait_refresh=False):
         # Versioned adapter/query keys exclude visitors, sessions, vehicle options and routes.
         key = hashlib.sha256(("pricing-v1:" + raw_key).encode()).hexdigest()
-        record = await self._db("read", key)
+        record = await store_call(self.store.read(key))
         if record and record.fresh:
             cache_event("hit")
             record_check(source, record.fetched_at, "fresh")
@@ -89,20 +98,20 @@ class SharedPricingCache:
             cache_event("stale")
             record_check(source, record.fetched_at, "stale")
             owner = uuid.uuid4().hex
-            if not self.closed and await self._db("claim", key, source, owner):
+            if not self.closed and await store_call(self.store.claim(key, source, owner)):
                 task = asyncio.create_task(self._background(source, key, owner, operation))
                 self.tasks.add(task)
                 task.add_done_callback(self.tasks.discard)
             return self.decode(source, record.payload, stale=True), True
         cache_event("miss")
         owner = uuid.uuid4().hex
-        if await self._db("claim", key, source, owner):
+        if await store_call(self.store.claim(key, source, owner)):
             return await self._load(source, key, owner, operation)
         # Another process is loading a cold query. Wait for its DB result, never duplicate I/O.
         deadline = monotonic() + 20
         while monotonic() < deadline:
             await asyncio.sleep(.1)
-            record = await self._db("read", key)
+            record = await store_call(self.store.read(key))
             if record and record.failure and not record.usable:
                 error = ProviderError(record.failure)
                 error.cache_hit, error.upstream_http_requests = True, 0
@@ -116,7 +125,7 @@ class SharedPricingCache:
         heartbeat = None
         try:
             # Recheck after claiming: another worker may have just completed a refresh.
-            record = await self._db("read", key)
+            record = await store_call(self.store.read(key))
             if record and record.fresh:
                 record_check(source, record.fetched_at, "fresh")
                 return self.decode(source, record.payload), True
@@ -134,26 +143,28 @@ class SharedPricingCache:
                 [station.model_dump(mode="json") for station in value]
                 if source == "waze" else value.model_dump(mode="json")
             )
-            checked_at = await self._db("save", key, source, owner, payload, self.fresh_seconds)
+            checked_at = await store_call(self.store.save(key, source, owner, payload, self.fresh_seconds))
             if checked_at is None:
                 raise ProviderError("shared_pricing_refresh_lease_lost")
             record_check(source, checked_at, "fresh")
             return self.decode(source, payload), False
         except Exception as error:
             reason = safe_failure_code(error)
-            await self._db("fail", key, owner, reason if reason != "unclassified" else "shared_pricing_refresh_pending")
+            if reason == "unclassified":
+                reason = "shared_pricing_refresh_pending"
+            await store_call(self.store.fail(key, owner, reason))
             raise
         finally:
             if heartbeat is not None:
                 heartbeat.cancel()
                 await asyncio.gather(heartbeat, return_exceptions=True)
-            await self._db("release", key, owner)
+            await store_call(self.store.release(key, owner))
 
     async def _keep_lease(self, key, owner, operation_task, errors):
         while not operation_task.done():
             await asyncio.sleep(30)
             try:
-                if not await self._db("renew", key, owner):
+                if not await store_call(self.store.renew(key, owner)):
                     raise ProviderError("shared_pricing_refresh_lease_lost")
             except ProviderError as error:
                 errors.append(error)
@@ -174,19 +185,19 @@ class SharedPricingCache:
                 logger.warning("Shared public pricing refresh deferred for %s", source)
 
     async def budget_state(self, source):
-        return await self._db("budget_state", source)
+        return await store_call(self.store.budget_state(source))
 
     async def observe(self, stations):
-        await self._db("observe", stations)
+        await store_call(self.store.observe(stations))
 
     async def mappings(self, source, ids):
-        return await self._db("mappings", source, ids)
+        return await store_call(self.store.mappings(source, ids))
 
     async def maintain(self):
         while not self.closed:
             try:
                 with measure("maintenance"):
-                    await self._db("cleanup")
+                    await store_call(self.store.cleanup())
             except ProviderError:
                 logger.warning("Shared pricing cleanup unavailable")
             await asyncio.sleep(3600)

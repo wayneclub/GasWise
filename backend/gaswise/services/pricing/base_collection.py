@@ -15,11 +15,13 @@ from gaswise.domain.pricing.acquisition_context import (
     acquisition,
 )
 from gaswise.domain.pricing.batch_coverage import requested_radii, run_metrics
+from gaswise.domain.pricing.cache_port import BaseCollectionStore
 from gaswise.domain.pricing.collection_bases import BASE_CATALOG, BASES
 from gaswise.domain.pricing.collection_errors import safe_failure_code
 from gaswise.infrastructure.observability import current
 from gaswise.infrastructure.observability import job as observe_job
 from gaswise.services.pricing.discovery import shared_viewport
+from gaswise.services.pricing.shared_cache import store_call
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +86,7 @@ class BaseCollection:
                  cycle_request_budget=2300, gasbuddy_max_pages=8):
         self.service = service
         self.cache = service.shared_cache
+        self.store: BaseCollectionStore = self.cache.store
         self.coverage_strategy = coverage_strategy
         self.base_radius = base_radius
         self.max_radius = max_radius
@@ -115,15 +118,15 @@ class BaseCollection:
                         "fuel": job.fuel, "mandatory": job.base == "la",
                         "request_reserve": job.request_reserve, "descriptor": job.query.model_dump(mode="json")}
                        for job in self.jobs.values()]
-        await self.cache._db("configure_base_jobs", descriptors)
+        await store_call(self.store.configure_base_jobs(descriptors))
 
     async def pending(self, source):
-        return await self.cache._db("base_jobs_pending", source)
+        return await store_call(self.store.base_jobs_pending(source))
 
     @observe_job("base_collection")
     async def step(self, source=None):
         if source in (None, "gasbuddy") and self.hotspots_enabled and monotonic() >= self.hotspot_sync_at:
-            await self.cache._db("sync_hotspot_jobs", self.hotspot_request_budget)
+            await store_call(self.store.sync_hotspot_jobs(self.hotspot_request_budget))
             self.hotspot_sync_at = monotonic() + 60
         # Skip exhausted sources without moving their due dates behind newer jobs.
         # Thus older, unvisited bases keep priority across days and restarts.
@@ -132,12 +135,12 @@ class BaseCollection:
         if not available:
             return False
         owner = uuid.uuid4().hex
-        job_id = await self.cache._db("claim_base_job", owner, available)
+        job_id = await store_call(self.store.claim_base_job(owner, available))
         if job_id is None:
             return False
         job, coverage_station_id = await self._resolve_job(job_id)
         if job is None:
-            await self.cache._db("finish_base_job", job_id, owner, 3600, "configuration_changed", 0, 0)
+            await store_call(self.store.finish_base_job(job_id, owner, 3600, "configuration_changed", 0, 0))
             return False
         completed = False
         interruption = "interrupted"
@@ -148,7 +151,9 @@ class BaseCollection:
                              mandatory=job.base == "la"):
                 try:
                     if self._over_budget(job.source, await self.cache.budget_state(job.source)):
-                        await self.cache._db("finish_base_job", job.id, owner, 900, "source_budget_deferred", 0, 0, dict(attempt))
+                        await store_call(self.store.finish_base_job(
+                            job.id, owner, 900, "source_budget_deferred", 0, 0, dict(attempt),
+                        ))
                         completed = True
                         return False
 
@@ -159,16 +164,22 @@ class BaseCollection:
                         if metrics := current.get():
                             metrics.stages["fetch"] = (monotonic() - started) * 1000
                     attempt.update(run_metrics(quotes))
-                    attempt["new_canonical_count"] = await self.cache._db(
-                        "new_collection_canonical_count", job.id, attempt.pop("station_keys")
+                    attempt["new_canonical_count"] = await store_call(
+                        self.store.new_collection_canonical_count(job.id, attempt.pop("station_keys"))
                     )
-                    if coverage_station_id and not await self.cache._db("hotspot_covered", coverage_station_id, job.fuel):
-                        await self.cache._db("finish_base_job", job.id, owner, 3600, "coverage_missing",
-                                             len(quotes), len({quote.id for quote in quotes}), dict(attempt))
+                    if coverage_station_id and not await store_call(
+                        self.store.hotspot_covered(coverage_station_id, job.fuel)
+                    ):
+                        await store_call(self.store.finish_base_job(
+                            job.id, owner, 3600, "coverage_missing",
+                            len(quotes), len({quote.id for quote in quotes}), dict(attempt),
+                        ))
                         completed = True
                         return False
-                    await self.cache._db("finish_base_job", job.id, owner, 60 if coverage_station_id else self.interval, None,
-                                         len(quotes), len({quote.id for quote in quotes}), dict(attempt))
+                    await store_call(self.store.finish_base_job(
+                        job.id, owner, 60 if coverage_station_id else self.interval, None,
+                        len(quotes), len({quote.id for quote in quotes}), dict(attempt),
+                    ))
                     completed = True
                     return True
                 except asyncio.CancelledError:
@@ -180,14 +191,18 @@ class BaseCollection:
                     if metrics := current.get():
                         metrics.failed(error)
                     delay, reason = self._failure_outcome(job.source, error, attempt)
-                    await self.cache._db("finish_base_job", job.id, owner, delay, reason, 0, 0, dict(attempt))
+                    await store_call(self.store.finish_base_job(
+                        job.id, owner, delay, reason, 0, 0, dict(attempt),
+                    ))
                     completed = True
                     logger.warning("Fixed base collection deferred for %s", job.id)
                     return False
         finally:
             if not completed:
                 try:
-                    await self.cache._db("finish_base_job", job.id, owner, 60, interruption, 0, 0, dict(attempt))
+                    await store_call(self.store.finish_base_job(
+                        job.id, owner, 60, interruption, 0, 0, dict(attempt),
+                    ))
                 except Exception:
                     logger.warning("Fixed base lease release deferred to expiry")
 
@@ -216,7 +231,7 @@ class BaseCollection:
         job = self.jobs.get(job_id)
         if job is not None or not self.hotspots_enabled:
             return job, None
-        repair = await self.cache._db("hotspot_job", job_id)
+        repair = await store_call(self.store.hotspot_job(job_id))
         if not repair:
             return None, None
         descriptor = repair["descriptor"]
@@ -282,12 +297,12 @@ class BaseCollection:
         return {"enabled": True, "interval_seconds": self.interval,
                 "capacity": capacity,
                 "hotspot_request_reserve_budget": self.hotspot_request_budget if self.hotspots_enabled else 0,
-                "hotspot_daily_coverage": await self.cache._db("hotspot_status") if self.hotspots_enabled else None,
+                "hotspot_daily_coverage": await store_call(self.store.hotspot_status()) if self.hotspots_enabled else None,
                 "radius_meters": self.base_radius, "coverage": "partial",
                 "base_count": len({job.base for job in self.jobs.values()}),
                 "total_jobs": len(self.jobs), "schedule": "weighted_rotation",
                 "workers": "one_per_source", "worker_progress": dict(self.worker_progress),
-                "progress": await self.cache._db("batch_progress"),
+                "progress": await store_call(self.store.batch_progress()),
                 "coverage_plan": {
                     "strategy": self.coverage_strategy,
                     "rollback_strategy": "legacy",
@@ -303,7 +318,7 @@ class BaseCollection:
                 "mandatory_target_seconds": self.interval,
                 "egress_pool": {"lanes": self.egress_lanes, "selection": "stable_job_hash",
                                 "shared_source_budgets": True, "independent_users": False},
-                "jobs": await self.cache._db("base_job_status")}
+                "jobs": await store_call(self.store.base_job_status())}
 
     async def run(self):
         async with asyncio.TaskGroup() as group:

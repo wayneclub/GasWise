@@ -279,12 +279,6 @@ CREATE TABLE IF NOT EXISTS gaswise.runtime_secrets (
 ALTER TABLE gaswise.source_limits ADD COLUMN IF NOT EXISTS background_usage jsonb NOT NULL DEFAULT '{}'::jsonb;
 ALTER TABLE gaswise.warm_queries ADD COLUMN IF NOT EXISTS request_cost integer NOT NULL DEFAULT 1;
 
--- Existing validated public descriptors need the same cost model as new ones.
-UPDATE gaswise.warm_queries SET request_cost=CASE source
-    WHEN 'gasbuddy' THEN 1+COALESCE((substring(raw_key FROM position('{' IN raw_key))::jsonb->>'max_pages')::int,1)
-    WHEN 'maps' THEN 1+COALESCE((substring(raw_key FROM position('{' IN raw_key))::jsonb->>'detail_limit')::int,0)
-    WHEN 'waze' THEN 3 ELSE 1 END;
-
 ALTER TABLE gaswise.base_collection_jobs ADD COLUMN IF NOT EXISTS schedule_inherited_from text[];
 
 ALTER TABLE gaswise.query_cache ADD COLUMN IF NOT EXISTS failure_code text;

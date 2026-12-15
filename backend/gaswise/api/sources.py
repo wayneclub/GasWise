@@ -147,4 +147,4 @@ async def collection_report(hours: int = Query(default=24, ge=1, le=2160), *, se
     if cache is None:
         raise HTTPException(503, "shared_pricing_cache_unavailable")
     end = datetime.now(UTC)
-    return await cache._db("collection_report", end - timedelta(hours=hours), end)
+    return await cache.collection_report(end - timedelta(hours=hours), end)

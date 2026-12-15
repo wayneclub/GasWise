@@ -1,18 +1,87 @@
 """Durable public station identities and coarse survey cells; no visitor identity."""
 import json
 import math
-from datetime import datetime
-
-import h3
+from datetime import UTC, datetime
 
 from gaswise.contracts.common import Point
 from gaswise.domain.pricing.cache_policy import public_quotes
-from gaswise.domain.pricing.cells import grid_points
 from gaswise.domain.pricing.comparison import distance_meters
+
+GOOGLE_LOCATION_SOURCES = {"google_maps_web", "google_places"}
+STATION_DETAIL_KEYS = (
+    "opening_status",
+    "opening_hours",
+    "opening_hours_text",
+    "opening_status_checked_at",
+    "services",
+    "source_url",
+)
+
+
+def station_metadata(quote):
+    """Provider coordinates and station facts; Google Maps remains the master record."""
+    metadata = {key: quote[key] for key in ("name", "address") if quote.get(key) is not None}
+    details = quote.get("details") if isinstance(quote.get("details"), dict) else {}
+    location = quote.get("location")
+    if isinstance(location, dict):
+        lat, lng = location.get("lat"), location.get("lng")
+        if (
+            isinstance(lat, int | float) and not isinstance(lat, bool)
+            and isinstance(lng, int | float) and not isinstance(lng, bool)
+            and -90 <= lat <= 90 and -180 <= lng <= 180
+            and (lat, lng) != (0, 0)
+        ):
+            metadata["location"] = {"lat": lat, "lng": lng}
+            metadata["location_source"] = details.get("location_source") or quote.get("source", "unknown")
+    for key in ("rating", "review_count", "rating_source", "open_now", "business_status"):
+        if quote.get(key) is not None:
+            metadata[key] = quote[key]
+    for key in STATION_DETAIL_KEYS:
+        value = details.get(key)
+        if value not in (None, [], {}):
+            metadata[key] = value
+    return metadata
+
+
+def station_attributes(quote):
+    """History attributes include hours/status so later changes are retained."""
+    attributes = {
+        key: quote.get(key)
+        for key in (
+            "name", "address", "location", "membership_required", "octane", "currency", "unit",
+            "rating", "review_count", "rating_source", "open_now", "business_status",
+        )
+    }
+    details = quote.get("details") if isinstance(quote.get("details"), dict) else {}
+    if quote.get("location") is not None:
+        attributes["location_source"] = details.get("location_source") or quote.get("source", "unknown")
+    for key in STATION_DETAIL_KEYS:
+        value = details.get(key)
+        if value not in (None, [], {}):
+            attributes[key] = value
+    return attributes
+
+
+def station_checked_at(metadata, fallback):
+    """Provider status-check time, or the fetch time when the provider did not send one."""
+    value = metadata.get("opening_status_checked_at")
+    if isinstance(value, datetime):
+        checked = value
+    elif isinstance(value, str):
+        try:
+            checked = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return fallback
+    else:
+        return fallback
+    return checked.replace(tzinfo=UTC) if checked.tzinfo is None else checked
 
 
 class StationInventory:
-    async def _remember_inventory(self, connection, source, payload, checked_at):
+    def __init__(self, pool):
+        self.pool = pool
+
+    async def remember_inventory(self, connection, source, payload, checked_at):
         rows = {}
         for quote in public_quotes(payload):
             if not quote.get('location'):
@@ -30,7 +99,7 @@ class StationInventory:
             identifier = 'google_maps_web:' + item['place_id']
             rows[('google_maps_web', identifier)] = ('google_maps_web', identifier, 'google_places:' + item['place_id'], json.dumps(metadata),
                 datetime.fromisoformat(item['last_seen_at'].replace('Z', '+00:00')) if item.get('last_seen_at') else checked_at)
-        await self._upsert_stations(connection, list(rows.values()))
+        await self.upsert_stations(connection, list(rows.values()))
         if isinstance(payload, dict) and payload.get('survey_cell'):
             ids = sorted({item['place_id'] for item in inventory})
             await connection.execute("""
@@ -43,53 +112,6 @@ class StationInventory:
                 WHERE EXCLUDED.checked_at>discovery_cells.checked_at
             """, source, payload['survey_cell'], payload['survey_radius_meters'], checked_at,
                 json.dumps(ids), payload.get('candidate_count', 0) >= 15)
-            if payload.get('candidate_count', 0) >= 15:
-                await self._seed_patrol(connection, payload['survey_cell'], payload['survey_radius_meters'], checked_at)
-
-    async def _seed_patrol(self, connection, cell, radius, checked_at):
-        if radius <= 800:
-            return
-        size = 3200 if radius > 3200 else 1600 if radius > 1600 else 800
-        latitude, longitude = h3.cell_to_latlng(cell)
-        centre = Point(lat=latitude, lng=longitude)
-        selected = []
-        for point in grid_points(centre, radius):
-            if all(distance_meters(point, old) > size * 1.5 for old in selected):
-                selected.append(point)
-            if len(selected) >= 64:
-                break
-        await connection.executemany("""
-            INSERT INTO gaswise.discovery_patrol(source,cell_id,radius_meters,descriptor,last_relevant_at)
-            VALUES('maps',$1,$2,$3::jsonb,$4) ON CONFLICT(source,cell_id,radius_meters) DO UPDATE SET
-                last_relevant_at=GREATEST(discovery_patrol.last_relevant_at,EXCLUDED.last_relevant_at)
-        """, [(h3.latlng_to_cell(point.lat,point.lng,8), size,
-               json.dumps(dict(origin=point.model_dump(),radius_meters=size,fuel_type='regular',max_results=20,detail_limit=0)), checked_at)
-              for point in selected])
-
-    async def claim_inventory_patrol(self, owner):
-        row = await self.pool.fetchrow("""
-            UPDATE gaswise.discovery_patrol SET lease_owner=$1,lease_until=now()+interval '2 minutes'
-            WHERE (source,cell_id,radius_meters)=(
-                SELECT source,cell_id,radius_meters FROM gaswise.discovery_patrol
-                WHERE next_due<=now() AND last_relevant_at>now()-interval '90 days' AND (lease_until IS NULL OR lease_until<=now())
-                ORDER BY next_due,cell_id LIMIT 1 FOR UPDATE SKIP LOCKED)
-            RETURNING source,cell_id,radius_meters,descriptor
-        """, owner)
-        return dict(row) if row else None
-
-    async def finish_inventory_patrol(self, job, owner, success):
-        await self.pool.execute("""
-            UPDATE gaswise.discovery_patrol SET lease_owner=NULL,lease_until=NULL,
-                next_due=now()+CASE WHEN $5 THEN interval '24 hours' ELSE interval '15 minutes' END,
-                last_success=CASE WHEN $5 THEN now() ELSE last_success END
-            WHERE source=$1 AND cell_id=$2 AND radius_meters=$3 AND lease_owner=$4
-        """, job['source'],job['cell_id'],job['radius_meters'],owner,success)
-
-    async def inventory_patrol_status(self):
-        return dict(await self.pool.fetchrow("""
-            SELECT count(*) AS cells,count(*) FILTER(WHERE next_due<=now()) AS due,
-                max(last_success) AS last_success FROM gaswise.discovery_patrol WHERE last_relevant_at>now()-interval '90 days'
-        """))
 
     async def nearby_inventory(self, origin, radius):
         latitude = radius / 110000
@@ -112,8 +134,43 @@ class StationInventory:
                                    location=point.model_dump(), last_seen_at=row['seen_at'].isoformat()))
         return result
 
-    async def seed_station_inventory(self):
-        # Old response blobs have a real fetch timestamp; never mark seeding as a new fetch.
-        async with self.pool.acquire() as connection, connection.transaction():
-            for row in await connection.fetch('SELECT source,payload,fetched_at FROM gaswise.query_cache WHERE payload IS NOT NULL AND fetched_at IS NOT NULL'):
-                await self._remember_inventory(connection, row['source'], json.loads(row['payload']), row['fetched_at'])
+    async def upsert_stations(self, connection, stations):
+        if not stations:
+            return
+        await connection.executemany("""
+                INSERT INTO gaswise.stations (source, station_id, canonical_id, metadata, seen_at)
+                VALUES ($1,$2,$3,$4::jsonb,$5) ON CONFLICT (source,station_id) DO UPDATE
+                SET canonical_id=CASE
+                        WHEN (
+                            COALESCE(stations.metadata->>'location_source', stations.source) IN ('google_maps_web','google_places')
+                            OR (stations.metadata->>'location_source' IS NULL AND stations.canonical_id LIKE 'google_places:%')
+                        )
+                             AND COALESCE(EXCLUDED.metadata->>'location_source', '') NOT IN ('google_maps_web','google_places')
+                        THEN stations.canonical_id
+                        ELSE COALESCE(EXCLUDED.canonical_id, stations.canonical_id)
+                    END,
+                    metadata=CASE
+                        WHEN EXCLUDED.seen_at < stations.seen_at THEN stations.metadata
+                        WHEN (
+                            COALESCE(stations.metadata->>'location_source', stations.source) IN ('google_maps_web','google_places')
+                            OR (stations.metadata->>'location_source' IS NULL AND stations.canonical_id LIKE 'google_places:%')
+                        )
+                             AND COALESCE(EXCLUDED.metadata->>'location_source', '') NOT IN ('google_maps_web','google_places')
+                        THEN EXCLUDED.metadata || stations.metadata
+                        ELSE stations.metadata || EXCLUDED.metadata
+                    END,
+                    seen_at=GREATEST(stations.seen_at, EXCLUDED.seen_at)
+                WHERE stations.metadata IS DISTINCT FROM EXCLUDED.metadata
+                   OR EXCLUDED.canonical_id IS NOT NULL AND stations.canonical_id IS DISTINCT FROM EXCLUDED.canonical_id
+                   OR EXCLUDED.seen_at > stations.seen_at
+            """, stations)
+
+    async def mappings(self, source, ids):
+        rows = await self.pool.fetch("""
+            SELECT station_id, canonical_id FROM gaswise.stations
+            WHERE source=$1 AND station_id=ANY($2::text[]) AND canonical_id LIKE 'google_places:%'
+        """, source, ids)
+        return {row["station_id"]: row["canonical_id"] for row in rows}
+
+    async def cleanup(self):
+        await self.pool.execute("DELETE FROM gaswise.discovery_cells WHERE checked_at<now()-interval '90 days'")

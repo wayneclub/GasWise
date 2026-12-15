@@ -183,3 +183,15 @@ def test_v2_local_imports(source, statement, expected):
     [(line, target)] = project_imports(source, f"def run():\n    {statement}")
     assert line == 2
     assert allowed_edge(source, target) is expected
+
+
+def test_storage_facade_only_delegates_and_cache_calls_are_explicit():
+    facade = PACKAGE / "providers/storage/postgres.py"
+    for node in ast.walk(ast.parse(facade.read_text())):
+        if isinstance(node, ast.Attribute):
+            assert node.attr not in {"execute", "executemany", "fetch", "fetchval", "fetchrow"}, node.lineno
+    for folder in ("api", "services"):
+        for path in (PACKAGE / folder).rglob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text())):
+                if isinstance(node, ast.Attribute):
+                    assert node.attr != "_db", f"{path}:{node.lineno}"

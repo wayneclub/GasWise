@@ -1,0 +1,132 @@
+{
+  "alert_inbox": [
+    "created_at:timestamp with time zone!,dedupe_key:text!,expires_at:timestamp with time zone!,id:bigint!,installation_id:text!,payload:jsonb!",
+    [
+      "FOREIGN KEY (installation_id) REFERENCES gaswise.alert_installations(id) ON DELETE CASCADE",
+      "PRIMARY KEY (id)",
+      "UNIQUE (dedupe_key)"
+    ]
+  ],
+  "alert_installations": [
+    "confirmed_at:timestamp with time zone!,created_at:timestamp with time zone!,disabled_at:timestamp with time zone,endpoint_hash:text!,id:text!,locale:text!,subscription_ciphertext:bytea!,timezone:text!,token_hash:text!",
+    [
+      "PRIMARY KEY (id)",
+      "UNIQUE (endpoint_hash)"
+    ]
+  ],
+  "alert_need_state": [
+    "calculated_at:timestamp with time zone!,confidence:text!,expires_at:timestamp with time zone!,installation_id:text!,state:text!",
+    [
+      "FOREIGN KEY (installation_id) REFERENCES gaswise.alert_installations(id) ON DELETE CASCADE",
+      "PRIMARY KEY (installation_id)"
+    ]
+  ],
+  "alert_outbox": [
+    "attempts:integer!,created_at:timestamp with time zone!,dedupe_key:text!,expires_at:timestamp with time zone!,id:bigint!,installation_id:text!,last_error:text,lease_owner:text,lease_until:timestamp with time zone,next_try:timestamp with time zone!,payload:jsonb!,sent_at:timestamp with time zone",
+    [
+      "FOREIGN KEY (installation_id) REFERENCES gaswise.alert_installations(id) ON DELETE CASCADE",
+      "PRIMARY KEY (id)",
+      "UNIQUE (dedupe_key)"
+    ]
+  ],
+  "alert_watches": [
+    "canonical_id:text,created_at:timestamp with time zone!,expected_gallons:numeric!,fuel_type:text!,id:bigint!,installation_id:text!,last_alert_at:timestamp with time zone,last_evaluated_observation:text,lease_owner:text,lease_until:timestamp with time zone,payment_type:text!,purchase_condition:text!,source:text!,station_id:text!,station_name:text!,threshold_cents:integer!",
+    [
+      "FOREIGN KEY (installation_id) REFERENCES gaswise.alert_installations(id) ON DELETE CASCADE",
+      "PRIMARY KEY (id)",
+      "UNIQUE (installation_id, source, station_id, fuel_type, payment_type, purchase_condition)"
+    ]
+  ],
+  "base_collection_jobs": [
+    "base:text!,coverage_station_id:text,descriptor:jsonb!,enabled:boolean!,failures:integer!,fuel:text!,id:text!,last_error:text,last_failure_at:timestamp with time zone,last_failure_code:text,last_started_at:timestamp with time zone,last_success:timestamp with time zone,lease_owner:text,lease_until:timestamp with time zone,mandatory:boolean!,next_due:timestamp with time zone!,population_priority:integer!,quote_count:integer!,request_reserve:integer!,schedule_inherited_from:text[],source:text!,station_count:integer!",
+    [
+      "PRIMARY KEY (id)"
+    ]
+  ],
+  "collection_notification_clock": [
+    "name:text!,next_at:timestamp with time zone!",
+    [
+      "PRIMARY KEY (name)"
+    ]
+  ],
+  "collection_notifications": [
+    "attempts:integer!,created_at:timestamp with time zone!,dedupe_key:text!,expired_at:timestamp with time zone,id:bigint!,kind:text!,last_attempt_at:timestamp with time zone,last_error:text,last_error_at:timestamp with time zone,lease_owner:text,lease_until:timestamp with time zone,next_try:timestamp with time zone!,payload:jsonb!,sent_at:timestamp with time zone,telegram_message_id:bigint",
+    [
+      "PRIMARY KEY (id)",
+      "UNIQUE (dedupe_key)"
+    ]
+  ],
+  "collection_runs": [
+    "base:text!,canonical_count:integer!,egress_lane:integer,finished_at:timestamp with time zone!,fuel:text!,http_requests:integer!,http_status:integer,id:bigint!,inventory_overlap_count:integer!,job_id:text!,located_count:integer!,new_canonical_count:integer!,outcome:text!,owner:text!,phase:text,priced_count:integer!,quote_count:integer!,reason:text,retry_at:timestamp with time zone,source:text!,started_at:timestamp with time zone,station_count:integer!",
+    [
+      "PRIMARY KEY (id)",
+      "UNIQUE (job_id, owner)"
+    ]
+  ],
+  "discovery_cells": [
+    "capped:boolean!,cell_id:text!,checked_at:timestamp with time zone!,observations:integer!,radius_meters:double precision!,source:text!,station_ids:jsonb!",
+    [
+      "PRIMARY KEY (source, cell_id, radius_meters)"
+    ]
+  ],
+  "discovery_patrol": [
+    "cell_id:text!,descriptor:jsonb!,last_relevant_at:timestamp with time zone!,last_success:timestamp with time zone,lease_owner:text,lease_until:timestamp with time zone,next_due:timestamp with time zone!,radius_meters:double precision!,source:text!",
+    [
+      "PRIMARY KEY (source, cell_id, radius_meters)"
+    ]
+  ],
+  "query_cache": [
+    "failure_code:text,failure_until:timestamp with time zone,fetched_at:timestamp with time zone,fresh_until:timestamp with time zone,key:text!,lease_owner:text,lease_until:timestamp with time zone,payload:jsonb,source:text!,stale_until:timestamp with time zone",
+    [
+      "PRIMARY KEY (key)"
+    ]
+  ],
+  "quote_daily": [
+    "attributes:jsonb!,canonical_id:text,first_seen_at:timestamp with time zone!,fuel_type:text!,last_seen_at:timestamp with time zone!,observation_key:text!,observed_day:date!,payment_type:text!,price_per_gallon:numeric!,purchase_condition:text!,reported_at:timestamp with time zone,source:text!,station_id:text!",
+    [
+      "PRIMARY KEY (observation_key, observed_day)"
+    ]
+  ],
+  "quote_history": [
+    "attributes:jsonb!,canonical_id:text,first_seen_at:timestamp with time zone!,fuel_type:text!,last_seen_at:timestamp with time zone!,observation_key:text!,payment_type:text!,price_per_gallon:numeric!,purchase_condition:text!,reported_at:timestamp with time zone,source:text!,station_id:text!",
+    [
+      "PRIMARY KEY (observation_key)"
+    ]
+  ],
+  "quotes": [
+    "expires_at:timestamp with time zone!,fetched_at:timestamp with time zone!,fuel_type:text!,payload:jsonb!,payment_type:text!,purchase_condition:text!,reported_at:timestamp with time zone,source:text!,station_id:text!",
+    [
+      "PRIMARY KEY (source, station_id, fuel_type, payment_type, purchase_condition)"
+    ]
+  ],
+  "runtime_secrets": [
+    "name:text!,value:bytea!",
+    [
+      "PRIMARY KEY (name)"
+    ]
+  ],
+  "source_limits": [
+    "adaptive_daily_floor:integer,adaptive_daily_limit:integer,adaptive_daily_max:integer,background_count:integer!,background_day_count:integer!,background_day_start:timestamp with time zone!,background_job_pacing:boolean!,background_last_request_at:timestamp with time zone,background_next_job_at:timestamp with time zone,background_usage:jsonb!,blocked_until:timestamp with time zone,daily_review_at:timestamp with time zone,daily_review_requests:integer!,failure_count:integer!,last_collection_failure_at:timestamp with time zone,last_rejection_at:timestamp with time zone,request_count:integer!,source:text!,window_start:timestamp with time zone!",
+    [
+      "PRIMARY KEY (source)"
+    ]
+  ],
+  "stations": [
+    "canonical_id:text,metadata:jsonb!,seen_at:timestamp with time zone!,source:text!,station_id:text!",
+    [
+      "PRIMARY KEY (source, station_id)"
+    ]
+  ],
+  "vehicle_records": [
+    "fetched_at:timestamp with time zone!,make:text!,model:text!,model_year:integer!,payload:jsonb!,refresh_after:timestamp with time zone!,source:text!,updated_at:timestamp with time zone!,vehicle_id:integer!",
+    [
+      "PRIMARY KEY (vehicle_id)"
+    ]
+  ],
+  "warm_queries": [
+    "created_at:timestamp with time zone!,expires_at:timestamp with time zone!,key:text!,last_attempt_at:timestamp with time zone,last_error:text,last_requested_at:timestamp with time zone!,last_success_at:timestamp with time zone,lease_owner:text,lease_until:timestamp with time zone,next_due:timestamp with time zone!,raw_key:text!,request_cost:integer!,source:text!",
+    [
+      "PRIMARY KEY (key)"
+    ]
+  ]
+}

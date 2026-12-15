@@ -1,6 +1,6 @@
 # Shared public pricing cache
 
-> Status: current. Last updated: 2026-12-13.
+> Status: current. Last updated: 2026-12-15.
 
 GasWise uses the existing PostgreSQL 16 service on the production host. It does
 not create a PostgreSQL or Redis container. The dedicated `gaswise` database and
@@ -11,10 +11,11 @@ Docker network's `postgres:5432` endpoint instead of publishing a new port.
 ## Configuration and lifecycle
 
 Set `GASWISE_DATABASE_URL` privately to enable the shared cache. Leave it empty for
-local/demo runs without a database. Startup opens a bounded asyncpg pool and applies
-the idempotent schema under a short transaction advisory lock. If a configured
+local/demo runs without a database. Startup opens one bounded asyncpg pool. The migration runner serializes startup with the legacy advisory lock, records each version and SHA-256 checksum in `gaswise.schema_migrations`, and commits each migration separately. Fresh databases run `schema.sql` as 0001. Unversioned installations must match the PostgreSQL 16 manifest of tables, columns, nullability and primary, unique and foreign keys before adoption. Migration 0002 recalculates warm-query cost once in 500-key batches under one transaction. Locks time out after 2 seconds and statements after 9 seconds. Append numbered SQL files under `backend/gaswise/providers/storage/migrations/` and keep applied files immutable. If a configured
 DB is unavailable, startup fails with a sanitized message. Runtime cache/budget
 failures never trigger unbudgeted upstream fallback.
+
+`PostgresPricingCache` delegates to station inventory, pricing, acquisition, provider runtime, alert, vehicle and security repositories. Typed cache ports expose named operations. Ingestion uses one unit of work for the leased response, inventory and observations. Base completion requires a live owner lease and commits job state, limits and the collection journal atomically.
 
 Only public GasBuddy, Maps-web and Waze response DTOs are persisted. There are no
 visitor accounts, browser identifiers, VINs, plates, vehicle selections, precise

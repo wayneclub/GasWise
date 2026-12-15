@@ -13,7 +13,8 @@ def setup():
     job = dict(source='maps',cell_id='test',radius_meters=800,
                descriptor={'origin':{'lat':34,'lng':-118},'radius_meters':800})
     cache = SimpleNamespace(budget_state=AsyncMock(return_value={'used':0,'background_day_used':0}),
-                            _db=AsyncMock(return_value=job))
+                            store=SimpleNamespace(claim_inventory_patrol=AsyncMock(return_value=job),
+                                                  finish_inventory_patrol=AsyncMock()))
     async def get(source,key,load,**kwargs):
         assert background_acquisition.get() and kwargs['wait_refresh']
         return await load(),False
@@ -27,7 +28,7 @@ async def test_optional_budget_is_checked_before_claiming_patrol_work():
     patrol,cache,provider=setup()
     cache.budget_state.return_value['background_usage']={'demand':20}
     assert not await patrol.step()
-    cache._db.assert_not_called()
+    cache.store.claim_inventory_patrol.assert_not_called()
     provider.prices.assert_not_called()
 
 
@@ -35,8 +36,8 @@ async def test_patrol_uses_area_cache_and_releases_owner_on_success():
     patrol,cache,provider=setup()
     assert await patrol.step()
     assert provider.prices.call_count==1
-    assert cache._db.call_args.args[0]=='finish_inventory_patrol'
-    assert cache._db.call_args.args[-1] is True
+    cache.store.finish_inventory_patrol.assert_awaited_once()
+    assert cache.store.finish_inventory_patrol.await_args.args[-1] is True
     assert not background_acquisition.get()
 
 
@@ -52,5 +53,5 @@ async def test_cancellation_releases_patrol_and_restores_foreground_context():
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert cache._db.call_args.args[-1] is False
+    assert cache.store.finish_inventory_patrol.await_args.args[-1] is False
     assert not background_acquisition.get()

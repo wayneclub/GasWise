@@ -15,19 +15,33 @@ class Cache:
         self.saved = []
         self.used = 0
         self.fail = False
+        self.store = self
 
-    async def _db(self, method, *args):
-        if method == "configure_base_jobs":
-            self.jobs = {job["id"]: job for job in args[0]}
-        elif method == "claim_base_job":
-            return next((key for key, job in self.jobs.items() if job["source"] in args[1]), None)
-        elif method == "finish_base_job":
-            self.saved.append(args)
-            self.jobs.pop(args[0], None)
-        elif method == "base_job_status":
-            return list(self.jobs.values())
-        elif method == "new_collection_canonical_count":
-            return 1
+    async def configure_base_jobs(self, jobs):
+        self.jobs = {job["id"]: job for job in jobs}
+
+    async def claim_base_job(self, owner, sources):
+        return next((key for key, job in self.jobs.items() if job["source"] in sources), None)
+
+    async def finish_base_job(self, *args):
+        self.saved.append(args)
+        self.jobs.pop(args[0], None)
+        return True
+
+    async def base_job_status(self):
+        return list(self.jobs.values())
+
+    async def new_collection_canonical_count(self, job_id, station_keys):
+        return 1
+
+    async def sync_hotspot_jobs(self, request_budget):
+        pass
+
+    async def hotspot_status(self):
+        return {}
+
+    async def batch_progress(self):
+        return {}
 
     async def budget_state(self, source):
         return {"used": self.used, "background_day_used": 0}
@@ -276,22 +290,19 @@ async def test_status_exposes_rollback_friendly_batch_plan_without_changing_smar
 async def repair_setup(covered=False):
     collector, cache, provider = setup()
     await collector.initialize()
-    db = cache._db
     query = GasBuddySearch(origin={'lat': 34.04876, 'lng': -118.28225}, fuel_type='premium',
                            max_results=200, include_payment_variants=True, payment_type='cash_or_credit',
                            radius_meters=1500)
     repair = dict(id='hotspot:dtla:premium:10929', base='la', fuel='premium',
                   descriptor=query.model_dump_json(), coverage_station_id='10929')
-    async def execute(method, *args):
-        if method == 'claim_base_job':
-            return repair['id']
-        if method == 'hotspot_job':
-            return repair
-        if method == 'hotspot_covered':
-            assert args == ('10929', 'premium')
-            return covered
-        return await db(method, *args)
-    cache._db = AsyncMock(side_effect=execute)
+
+    async def check_coverage(station_id, fuel):
+        assert (station_id, fuel) == ('10929', 'premium')
+        return covered
+
+    cache.claim_base_job = AsyncMock(return_value=repair['id'])
+    cache.hotspot_job = AsyncMock(return_value=repair)
+    cache.hotspot_covered = check_coverage
     return collector, cache, provider
 
 
