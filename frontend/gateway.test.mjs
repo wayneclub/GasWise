@@ -96,6 +96,16 @@ test('accepts compressed JSON snapshots and bounds decompression', async () => {
   assert.equal(oversized.status, 413)
 })
 
+test('forwards progressive supersession and cancellation in POST bodies', async () => {
+  for (const [action, body] of [['start', { supersedes: 'previous' }], ['cancel', { job_id: 'current' }]]) {
+    const response = await fetch(`${base}/api/v1/smart/search-jobs/${action}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    })
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { echoed: body })
+  }
+})
+
 test('enforces the gateway rate limit', async () => {
   let result
   for (let count = 0; count < 30; count++) result = await fetch(`${base}/api/v1/vehicles/resolve`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })

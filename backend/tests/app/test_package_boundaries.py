@@ -101,6 +101,23 @@ PUBLIC_EDGES = {
 LEGACY = {"api", "services", "providers", "domain"}
 # Remove each bridge when its policy or legacy import path moves.
 LEGACY_EXCEPTIONS = {
+    ("workflows.smart_search.collect", "domain.ports.SmartRoutingNotConfiguredError"),
+    ("workflows.smart_search.collect", "domain.ports.VehicleCatalogNotConfiguredError"),
+    ("workflows.smart_search.pipeline", "domain.ports.ProviderError"),
+    ("workflows.smart_search.pipeline", "domain.pricing.offline.comparison_orderings"),
+    ("workflows.smart_search.pipeline", "domain.vehicles.fuel_policy.check_vehicle_fuel"),
+    ("workflows.smart_search.pipeline", "domain.vehicles.fuel_policy.resolve_fuel_query"),
+    # V2-05 retains the existing result schemas and pricing evidence until their adapters move.
+    *(("modules.recommendation.domain.ranking", f"contracts.search.{name}")
+      for name in ("BreakEven", "Decision", "PriceComparison", "RankedStation", "StrategyRecommendation", "TopTierPreference")),
+    *(("modules.recommendation.domain.ranking", f"domain.pricing.comparison.{name}")
+      for name in ("cashback_rate", "comparable_prices", "comparison_price", "matches_brand", "net_purchase_price")),
+    *(("modules.recommendation.domain.fuel", target)
+      for target in ("contracts.common.Route", "contracts.search.Search", "contracts.search.FuelModelInfo")),
+    ("modules.trips.domain.route_estimates", "contracts.common.Route"),
+    *((f"domain.pricing.{name}", "modules.recommendation.public.queries")
+      for name in ("fuel", "ranking", "top_tier")),
+    ("domain.pricing.route_estimates", "modules.trips.public.queries"),
     ("providers.storage.pricing", "modules.pricing.adapters.pricing.PricingRepository"),
     *(("providers.storage.inventory", f"modules.stations.adapters.inventory.{name}")
       for name in ("StationInventory", "station_attributes", "station_checked_at", "station_metadata")),

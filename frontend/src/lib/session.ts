@@ -1,4 +1,5 @@
 import { constrainedConnection } from './network'
+import { progressiveSearch } from './progressiveSearch'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, api } from '../api/client'
 import type { RankOptions, SmartResult, SmartSearchBody } from '../api/types'
@@ -66,46 +67,6 @@ export function backgroundGasBuddyPageLimit(prefs: Prefs): number {
   return (prefs.vehicle?.fuelType ?? prefs.fuelType) === 'regular' ? 3 : 5
 }
 
-async function progressiveSearch(
-  body: SmartSearchBody,
-  signal: AbortSignal,
-  onRevision: (result: SmartResult) => void,
-): Promise<SmartResult> {
-  const started = await api.startSearchJob(body, signal)
-  // Test/dev adapters created before the job API may still return a SmartResult directly.
-  if ('snapshot' in (started as unknown as object)) return started as unknown as SmartResult
-  let state = started
-  let revision = 0
-  let latest: SmartResult | null = null
-  let delay = 500
-  const deadline = Date.now() + 120000
-  while (!signal.aborted) {
-    if (state.result && state.revision > revision) {
-      revision = state.revision
-      latest = state.result
-      delay = 500
-      onRevision(state.result)
-    }
-    if (state.status === 'complete' && (state.result || latest)) return (state.result ?? latest)!
-    if (Date.now() >= deadline) {
-      if (latest) return latest
-      throw new ApiError(504, 'search_timeout')
-    }
-    if (state.status === 'failed') throw new ApiError(503, state.error ?? 'progressive_search_failed')
-    await new Promise((resolve) => window.setTimeout(resolve, delay))
-    if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
-    try {
-      state = await api.pollSearchJob(state.job_id, revision, signal)
-    } catch (error) {
-      if (signal.aborted) throw error
-      if (latest) return latest
-      throw error
-    }
-    if (state.revision <= revision) delay = Math.min(5000, delay * 2)
-  }
-  throw new DOMException('Aborted', 'AbortError')
-}
-
 /** Ask the browser only after a tap when permission was never granted, so the prompt has context. */
 async function permissionState(): Promise<PermissionState | 'unknown'> {
   try {
@@ -168,6 +129,7 @@ export function useFuelSession(prefs: Prefs, active = true) {
   const needsRecoveryCheck = useRef(expired)
   const retryDelay = useRef(120000)
   const locationRequest = useRef(0)
+  const activeJob = useRef<string | null>(null)
   const controller = useRef<AbortController | null>(null)
   const rerankController = useRef<AbortController | null>(null)
   const prefsRef = useRef(prefs)
@@ -228,6 +190,7 @@ export function useFuelSession(prefs: Prefs, active = true) {
         next = await progressiveSearch(
           { ...body, force_refresh: force },
           abort.signal,
+          activeJob,
           (revision) => {
             if (abort.signal.aborted) return
             resultRef.current = revision
@@ -246,7 +209,7 @@ export function useFuelSession(prefs: Prefs, active = true) {
       setPhase('ready')
       const enhance = async () => {
         // Optional enrichment transfers another full snapshot. Keep it user-initiated on slow/data-saving links.
-        if (constrainedConnection()) return
+        if (navigator.onLine === false || constrainedConnection()) return
         let latest = next
         const coldOnePageSearch = !canRefreshPrices && next.snapshot.acquisition_options?.gasbuddy_page_limit === 1
         if (coldOnePageSearch) {
@@ -263,7 +226,7 @@ export function useFuelSession(prefs: Prefs, active = true) {
             // Non-fatal: keep the fast one-page result if background coverage fails.
           }
         }
-        if (!latest.ranking?.results.some((r) => r.route.source === 'straight_line_estimate')) return
+        if (abort.signal.aborted || !latest.ranking?.results.some((r) => r.route.source === 'straight_line_estimate')) return
         void api.routes(latest.snapshot, latest.signature, abort.signal, 3)
           .then((routed) => {
             if (!abort.signal.aborted && routed.ranking) {
@@ -396,16 +359,31 @@ export function useFuelSession(prefs: Prefs, active = true) {
       const timer = window.setTimeout(() => { void search(origin) }, 0)
       return () => window.clearTimeout(timer)
     }
-    if (rankKey === lastRankKey.current || !result || phase !== 'ready') return
+    if (rankKey === lastRankKey.current || !result || phase !== 'ready' || navigator.onLine === false) return
     const abort = new AbortController()
     rerankController.current?.abort()
     rerankController.current = abort
     const timer = window.setTimeout(async () => {
+      if (abort.signal.aborted || !navigator.onLine) return
+      // A late enrichment or partial revision must not replace the updated ranking.
+      controller.current?.abort()
+      setRefreshing(false)
+      setCompleting(false)
       lastRankKey.current = rankKey
       setReranking(true)
       try {
-        const next = await api.rerank(result.snapshot, result.signature, rankOptions(prefsRef.current), abort.signal)
+        const options = rankOptions(prefsRef.current)
+        let next = await api.rerank(result.snapshot, result.signature, options, abort.signal)
         if (abort.signal.aborted) return
+        const reason = next.acquisition_needed?.reason
+        if (reason === 'payment_unavailable' || reason === 'stale_quotes') {
+          if (!navigator.onLine) throw new ApiError(0, 'network_unavailable')
+          // The backend requested a price-only refresh. Preserve the signed trip and reusable routes.
+          next = await api.refreshPrices(next.snapshot, next.signature, options, abort.signal)
+          if (abort.signal.aborted) return
+          lastCheck.current = Date.now()
+          setExpired(false)
+        }
         resultRef.current = next
         setResult(next)
         setError(null)

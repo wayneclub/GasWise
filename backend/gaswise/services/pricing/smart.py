@@ -2,23 +2,20 @@
 
 import asyncio
 import json
-from datetime import UTC, datetime, timedelta
-from time import perf_counter
+from datetime import UTC, datetime
 
 from gaswise.contracts.common import Route
 from gaswise.contracts.search import Search
 from gaswise.contracts.smart import (
+    AcquisitionNeed,
     SmartResult,
     SmartSearch,
-    SmartSnapshot,
     SnapshotRoute,
 )
 from gaswise.domain.ports import (
-    PriceSnapshot,
     ProviderError,
     SmartRoutingNotConfiguredError,
     SnapshotNoRoutesError,
-    VehicleCatalogNotConfiguredError,
 )
 from gaswise.domain.pricing.comparison import (
     comparison_price,
@@ -29,44 +26,40 @@ from gaswise.domain.pricing.offline import build_offline_pack
 from gaswise.domain.pricing.payment import snapshot_history
 from gaswise.domain.pricing.route_estimates import estimate_route
 from gaswise.domain.pricing.top_tier import tag_top_tier
-from gaswise.domain.vehicles.fuel_policy import check_vehicle_fuel, resolve_fuel_query
 from gaswise.infrastructure.observability import current
 from gaswise.infrastructure.provider_runtime.gate import SourceGate
 from gaswise.services.pricing.discovery import acquire
 from gaswise.services.pricing.progressive import ProgressiveSearchManager
 from gaswise.services.pricing.quote_projection import compare_shadow, read_candidates
 from gaswise.services.pricing.regional import address_region, benchmarks, match_benchmark
-from gaswise.services.pricing.search import SearchService
 from gaswise.services.pricing.shared_cache import cache_observations, store_call
 from gaswise.services.pricing.signer import SnapshotSigner
 from gaswise.services.pricing.source_merge import Collection, merge_sources
 from gaswise.services.pricing.station_comparison import add_station, retain_comparisons, search_stations
+from gaswise.workflows.smart_search.collect import collect_search
+from gaswise.workflows.smart_search.pipeline import SearchContext, evaluate_routes
 
 
 def point_key(point):
     return point.lat, point.lng
 
 
-class SnapshotProvider:
-    def __init__(self, snapshot):
-        self.data = snapshot
-        self.candidate_limit = 1000 if snapshot.estimate_unrouted_routes else 30
+async def evaluate_snapshot(snapshot, query, mode, now, selection, *, result_limit=None, preview=False):
+    routes = {point_key(row.via): row.route for row in reversed(snapshot.routes)}
+    destination = query.destination if query.trip_mode == "on_route" else query.origin
 
-    async def snapshot(self, query):
-        return PriceSnapshot(self.data.stations, self.data.source_statuses)
-
-    async def stations(self, query):
-        return (await self.snapshot(query)).stations
-
-    async def route(self, origin, destination, via=None):
-        if via is None and self.data.baseline is not None:
-            return self.data.baseline
-        for row in self.data.routes:
-            if via is not None and point_key(row.via) == point_key(via):
-                return row.route
-        if self.data.estimate_unrouted_routes and via is not None and self.data.baseline is not None:
-            return estimate_route(origin, destination, via, self.data.baseline)
+    async def lookup(via):
+        if route := routes.get(point_key(via)):
+            return route
+        if snapshot.estimate_unrouted_routes:
+            return estimate_route(query.origin, destination, via, snapshot.baseline)
         raise ProviderError("route_not_in_snapshot")
+
+    return await evaluate_routes(
+        SearchContext(query, snapshot.vehicle), snapshot.baseline, snapshot.source_statuses,
+        selection, lookup, mode, now, candidate_limit=1000 if snapshot.estimate_unrouted_routes else 30,
+        result_limit=result_limit, preview=preview,
+    )
 
 
 class SmartService:
@@ -115,8 +108,11 @@ class SmartService:
     async def search(self, query):
         return await self.gate.coalesce("search:" + query.model_dump_json(), lambda: self.collect(query))
 
-    async def start_progressive_search(self, query):
-        return await self.progressive.start(query)
+    async def start_progressive_search(self, query, *, supersedes=None):
+        return await self.progressive.start(query, supersedes=supersedes)
+
+    async def cancel_progressive_search(self, job_id):
+        return await self.progressive.cancel(job_id)
 
     async def poll_progressive_search(self, job_id, after_revision=None):
         return await self.progressive.poll(job_id, after_revision=after_revision)
@@ -128,28 +124,25 @@ class SmartService:
     async def collect(self, query, vehicle_override=None, sources=None):
         token = cache_observations.set({})
         try:
-            return await self._collect(query, vehicle_override, sources)
+            shadow = getattr(self.shared_cache, "shadow", False) and self.demo is None
+            result = await collect_search(
+                query, vehicles=self.vehicles, vehicle_override=vehicle_override, sources=sources,
+                routing_enabled=self.router is not None or self.demo is not None,
+                candidates=self._candidates, observations=cache_observations.get(),
+                routes=self.collect_routes, regional=self._regional_averages, sign=self.sign, rank=self.rank,
+                shadow=self._compare_shadow if shadow else None,
+            )
+            if metrics := current.get():
+                metrics.stages.update(result.timings_ms)
+            return result
         finally:
             cache_observations.reset(token)
 
-    async def _collect(self, query, vehicle_override=None, sources=None):
-        started = perf_counter()
-        stage_timings = {}
-        if query.calculate_routes and self.router is None and self.demo is None:
-            # Fail before collecting any price or Places data.
-            raise SmartRoutingNotConfiguredError()
-        search = Search.model_validate(
-            query.model_dump(exclude={"estimate_unrouted_routes", "calculate_routes", "route_limit", "maps_detail_limit", "discovery_tiles", "force_refresh", "gasbuddy_page_limit", "station_lookup_limit"})
-        )
-        vehicle = vehicle_override
-        if search.vehicle_id is not None and vehicle is None:
-            vehicle = await self._vehicle(search.vehicle_id)
-        search = resolve_fuel_query(search, vehicle)
-        if vehicle is not None:
-            check_vehicle_fuel(vehicle, search)
-        calls = {"gasbuddy_search": 0, "google_nearby": 0, "google_text_search": 0, "routes": 0}
-        if vehicle is not None:
-            calls["vehicle_catalog_lookup"] = int(vehicle_override is None)
+    async def _compare_shadow(self, snapshot, ranking):
+        await compare_shadow(self.shared_cache.quote_reader, snapshot, ranking, self.rank)
+
+    async def _candidates(self, context, query, calls, stage_timings, sources):
+        search, vehicle = context.query, context.vehicle
         c = Collection(search=search, calls=calls)
         if vehicle and vehicle.fuel_recommendation:
             c.warnings.extend(vehicle.fuel_recommendation.assessment_warnings)
@@ -160,59 +153,7 @@ class SmartService:
             acquisitions = await acquire(self, search, query, stage_timings, sources)
             await merge_sources(self, acquisitions, c, query, sources)
         await self._enrich(c)
-        now = datetime.now(UTC)
-        snapshot = SmartSnapshot(
-            query=search,
-            estimate_unrouted_routes=query.estimate_unrouted_routes,
-            acquisition_options={key: getattr(query, key) for key in ("gasbuddy_page_limit", "discovery_tiles", "maps_detail_limit", "station_lookup_limit")},
-            stations=c.stations,
-            source_statuses=c.statuses,
-            source_cache=cache_observations.get() or {},
-            collected_at=now,
-            expires_at=now + timedelta(minutes=10),
-            warnings=c.warnings,
-            unlocated_gasbuddy=c.unlocated[:100],
-            discovery_area_covered=c.discovery_area_covered,
-            discovery_metrics=c.discovery_metrics,
-            inventory=c.maps_inventory,
-            vehicle=vehicle,
-        )
-        discovery_done = perf_counter()
-
-        async def timed(name, operation):
-            started = perf_counter()
-            try:
-                await operation
-            finally:
-                stage_timings[name] = round((perf_counter() - started) * 1000, 1)
-
-        if query.calculate_routes:
-            await asyncio.gather(
-                timed("routes", self.collect_routes(snapshot, min(query.route_limit, 20) if query.estimate_unrouted_routes else query.route_limit, calls)),
-                timed("aaa_averages", self._regional_averages(snapshot, c)),
-            )
-        else:
-            await timed("aaa_averages", self._regional_averages(snapshot, c))
-        routes_done = perf_counter()
-        signature = self.sign(snapshot)
-        ranking = await self.rank(snapshot, search) if query.calculate_routes else None
-        if getattr(self.shared_cache, "shadow", False) and self.demo is None:
-            await compare_shadow(self.shared_cache.quote_reader, snapshot, ranking, self.rank)
-        timings_ms = {
-            "discovery": round((discovery_done - started) * 1000, 1),
-            "routes_and_averages": round((routes_done - discovery_done) * 1000, 1),
-            "ranking": round((perf_counter() - routes_done) * 1000, 1),
-            **stage_timings,
-            "total": round((perf_counter() - started) * 1000, 1),
-        }
-        if metrics := current.get():
-            metrics.stages.update(timings_ms)
-        return SmartResult(snapshot=snapshot, signature=signature, ranking=ranking, cache_hits=calls.pop("_cache_hits", 0), upstream_calls=calls, timings_ms=timings_ms)
-
-    async def _vehicle(self, vehicle_id):
-        if self.vehicles is None:
-            raise VehicleCatalogNotConfiguredError()
-        return await self.vehicles.vehicle(vehicle_id)
+        return c
 
     async def _enrich(self, c):
         if self.top_tier is not None:
@@ -287,17 +228,15 @@ class SmartService:
             snapshot.baseline = Route(distance_meters=0, duration_seconds=0, source="no_trip")
         # Keep cheap AND nearby candidates. This is bounded shortlist discovery,
         # not proof of a global optimum. All snapshot quotes remain available.
-        selections, _, _ = select_prices(
+        selection = select_prices(
             snapshot.stations,
             search if snapshot.estimate_unrouted_routes else search.model_copy(update={"payment_type": "cash_or_credit"}),
             now,
         )
-        unique = {point_key(row.station.location): row.station for row in selections}
+        unique = {point_key(row.station.location): row.station for row in selection[0]}
         if snapshot.estimate_unrouted_routes:
-            estimated = await SearchService(
-                SnapshotProvider(snapshot), self.mode, vehicle_profile=snapshot.vehicle
-            ).search(search.model_copy(update={"max_results": 100}))
-            ordered = {point_key(row.station.location): row.station for row in estimated.results}
+            estimated = await evaluate_snapshot(snapshot, search, self.mode, now, selection, result_limit=100, preview=True)
+            ordered = {point_key(row.station.location): row.station for row in estimated}
             # Keep every point for explicit expansion even beyond the displayed top 100.
             by_price = [*ordered.values(), *(st for key, st in unique.items() if key not in ordered)]
         else:
@@ -405,9 +344,10 @@ class SmartService:
     async def rank(self, snapshot, query, *, result_limit=None):
         if snapshot.baseline is None:
             raise SnapshotNoRoutesError()
-        result = await SearchService(
-            SnapshotProvider(snapshot), self.mode, vehicle_profile=snapshot.vehicle
-        ).search(query, result_limit=result_limit)
+        now = datetime.now(UTC)
+        result = await evaluate_snapshot(
+            snapshot, query, self.mode, now, select_prices(snapshot.stations, query, now), result_limit=result_limit
+        )
         result.source_statuses = snapshot.source_statuses
         for row in [*result.results, *(row for board in result.leaderboards.values() for row in board)]:
             row.regional_benchmark = match_benchmark(row.station, snapshot.regional_averages)
@@ -427,12 +367,24 @@ class SmartService:
         self.verify(snapshot, request.signature)
         values = snapshot.query.model_dump()
         values.update(request.options.model_dump(exclude_unset=True))
-        query = Search.model_validate(values)
+        context = await SearchContext.resolve(Search.model_validate(values), vehicle=snapshot.vehicle)
+        query = context.query
+        payment_changed = query.payment_type != snapshot.query.payment_type
         result = await self.rank(snapshot, query)
         snapshot = snapshot.model_copy(update={"query": query})
         calls = {"gasbuddy_search": 0, "google_nearby": 0, "google_text_search": 0, "routes": 0}
         if snapshot.vehicle is not None:
             calls["vehicle_catalog_lookup"] = 0
-        return SmartResult(
+        response = SmartResult(
             snapshot=snapshot, signature=self.sign(snapshot), ranking=result, upstream_calls=calls
         )
+        if not result.results:
+            coverage = response.coverage
+            if not coverage.eligible:
+                if coverage.exclusions.get("stale_price"):
+                    response.acquisition_needed = AcquisitionNeed(reason="stale_quotes")
+                elif payment_changed and (not snapshot.stations or any(
+                    coverage.exclusions.get(key) for key in ("payment_type_mismatch", "payment_type_unverified")
+                )):
+                    response.acquisition_needed = AcquisitionNeed(reason="payment_unavailable")
+        return response

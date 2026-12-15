@@ -8,8 +8,8 @@ GasWise organizes Python source by responsibility, then by domain or upstream so
 backend/
 ├── gaswise/
 │   ├── main.py
-│   ├── modules/                # Capability ports, repository adapters and acquisition workers
-│   ├── workflows/              # Reserved for cross-module orchestration
+│   ├── modules/                # Ports, repositories, acquisition, recommendation and trips
+│   ├── workflows/              # Smart search orchestration and route evaluation
 │   ├── infrastructure/         # Provider runtime, request/job metrics and SQL timing
 │   ├── shared/                 # Provider error classes
 │   ├── app/                    # Settings, dependency container, composition/lifecycle
@@ -68,6 +68,10 @@ from gaswise.domain.ports import PriceSnapshot, ProviderError
 ```
 
 The former flat `gaswise.models`, `gaswise.settings`, `gaswise.service`, `gaswise.smart` and flat provider paths have been removed. Repository source, diagnostics, tests and patch targets use the classified paths. Python consumers importing those former internal modules must update their imports. Public HTTP paths, request/response schemas, authentication, status codes and SSE events remain compatible.
+
+The `workflows/smart_search` package coordinates input resolution, candidate acquisition, routes, regional averages, ranking and signed delivery. The service supplies provider and cache operations. Both search paths use `SearchContext` and `evaluate_routes`. The shortlist preview orders estimates without building strategy cards or break-even details. Signed reranks use a location index over held routes and never acquire new data.
+
+Pure ranking, fuel and brand rules live in `modules/recommendation`, and geometric route estimates in `modules/trips`. Legacy pricing imports delegate to their public queries. The dependency tests enumerate remaining bridges to contract models, pricing comparison, offline ordering, vehicle policy and existing exceptions.
 
 `Search` and smart reranking share `RankOptions`; payment, membership, octane, freshness, strategy and purchase parameters have one definition.
 

@@ -946,3 +946,31 @@ async def test_waze_login_failure_keeps_other_sources_and_ranking(progressive):
         assert statuses['google_maps_web'] == 'ok' and statuses['waze'] == 'unavailable'
     finally:
         await service.close()
+
+
+@pytest.mark.parametrize(("case", "reason"), [
+    ("cash", "payment_unavailable"), ("expired", "stale_quotes"),
+    ("available", None), ("missing_routes", None),
+])
+async def test_rerank_reports_only_quote_gaps_without_acquisition(case, reason):
+    provider = CountingProvider()
+    service = SmartService(b"test", "demo", demo=provider)
+    first = await service.search(SmartSearch(origin=Point(lat=34, lng=-118), calculate_routes=True))
+    counts = provider.searches, provider.routes
+    snapshot = first.snapshot.model_copy(deep=True)
+    if case == "expired":
+        for station in snapshot.stations:
+            station.price_updated_at = datetime.now(UTC) - timedelta(days=4)
+    if case == "missing_routes":
+        snapshot.routes = []
+        snapshot.estimate_unrouted_routes = False
+    options = RankOptions(payment_type="cash" if case == "cash" else "cash_or_credit")
+    response = await service.rerank(SmartRerank(snapshot=snapshot, signature=service.sign(snapshot), options=options))
+    service.verify(response.snapshot, response.signature)
+    assert (provider.searches, provider.routes) == counts
+    assert not any(response.upstream_calls.values())
+    assert bool(response.ranking.results) == (case == "available")
+    if reason:
+        assert response.acquisition_needed.reason == reason
+    else:
+        assert "acquisition_needed" not in response.model_dump()

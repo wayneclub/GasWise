@@ -194,7 +194,7 @@ Standard gate per package: `npm run preflight` and `npm run docs:check`; plus th
 | V2-03 | Stations and pricing pipeline (`quotes` read path behind flag, aliases) | 02, 00b | done (default off) |
 | V2-04a | Provider runtime consolidation | 02 | done |
 | V2-04b | Acquisition module, lease fencing, decouple from `SmartService` | 04a | done |
-| V2-05 | Search workflow, trips, recommendation, recompute rules | 03, 04b | todo |
+| V2-05 | Search workflow, trips, recommendation, recompute rules | 03, 04b | locally verified |
 | V2-06 | Vehicles, parts, alerts modules; signing-key rotation | 02 | todo |
 | V2-07 | Runtime roles and cross-process tests | 04b, 00b | todo |
 | V2-08 | Frontend layers and state ownership | 00 | todo (parallelizable) |
@@ -254,7 +254,7 @@ Any agent (Claude, Codex, Cursor, Antigravity) MAY resume from this file and its
 ## Handover
 
 - Branch: `main`. Base commit: `5015bfa`. Latest V2 commit: see `git log -- docs/proposals/architecture-v2`.
-- Current state: **V2-00 through V2-04b complete**. Provider capability ports and runtime are wired.
+- Current state: **V2-00 through V2-04b complete, V2-05 locally verified**. Provider capability ports and runtime are wired.
 - V2-00 results:
   - Goldens: `backend/tests/golden/` (16 tests). Regenerate only for an intended change: `GASWISE_UPDATE_GOLDEN=1 uv run pytest tests/golden`. Smart goldens mask timestamps; domain goldens use a fixed clock. No fixture reaches decision `robust`.
   - Baseline: `cd backend && uv run python ../scripts/diagnostics/architecture_baseline.py --runs 50`.
@@ -279,4 +279,6 @@ Any agent (Claude, Codex, Cursor, Antigravity) MAY resume from this file and its
 - Shadow recorded 145 equal comparisons and 96 timestamp-only differences across 241 comparisons. No station, source, price, terms or ranking differences in this fixture. Both switches remain off by default. Production validation and owner approval for the migration deployment remain outstanding.
 - V2-04b chose H3 resolution 7 for public demand. At the synthetic fixture origin the cell expanded from 0.824 to 5.765 km². Sparse coverage stayed at 100% with one call and 11 stations. Dense coverage stayed at 20.963% with 20 calls and 228 → 230 stations. The fixed 85-base plan retains 340 jobs and 2,125 reserved requests. The maximum padded radius increased from 20.6 to 21.6 km.
 - V2-04b local 20-batch PostgreSQL benchmark, default quote path: warm P95 18.79 ms with zero provider calls, concurrent collection 20.75 ms (+10.4%, above the 10% target), cold 82.33 ms, rerank 200 candidates 51.39 ms. Production coverage and latency remain unverified. Review the [queue migration](../../architecture/caching/shared-pricing-cache.md#persistent-demand-driven-warming) before owner-approved deployment.
-- Next action: V2-05 search workflow, trip and recommendation boundaries. Review pending runtime and data decisions before implementation.
+- V2-05 local checks passed with unchanged goldens, 980 backend tests, 242 frontend tests and 16 gateway/analytics tests. The new client handles cancellation and unfamiliar states. Prior installed PWAs were not device-tested. Cancellation and supersession require explicit job IDs. See [smart search](../../specs/pricing/smart-search.md#progressive-jobs).
+- V2-05 local PostgreSQL, 20 batches, default quote path. Rerank 200 P95 67.51 ms with zero SQL and provider calls. Warm P95 38.91 ms with zero provider calls, 51.47 ms during collection (+32.3%, above target), cold 123.75 ms. This run excluded concurrent frontend checks. An earlier run overlapping those checks saw warm 199.33 ms and 457.55 ms during collection. No general latency improvement established. The owner-run pre-change live baseline was not collected.
+- Next action: V2-06 vehicles, parts, alerts and signing-key rotation. Carry the contention gate into V2-07 and keep production verification open.

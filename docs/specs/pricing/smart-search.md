@@ -22,7 +22,7 @@ Authenticated POST endpoints under `/v1/smart/*` separate acquisition, routing, 
 1. `/v1/smart/search`: acquire one transaction's prices and station inventory.
 2. `/v1/smart/routes`: optionally add a bounded set of real routes to that snapshot.
 3. `/v1/smart/rerank`: recompute costs using the signed snapshot, with **zero upstream calls**.
-4. `/v1/smart/search-jobs/start` and `/v1/smart/search-jobs/poll`: start a progressive search job and long-poll incremental revision snapshots (`ProgressiveSearchState`).
+4. `/v1/smart/search-jobs/start` and `/v1/smart/search-jobs/poll`: start a progressive search job and long-poll incremental revision snapshots (`ProgressiveSearchState`). Send the previous job ID in the optional JSON field `supersedes` to cancel it before starting a replacement. POST `/v1/smart/search-jobs/cancel` with `{"job_id":"…"}` to stop an active job.
 5. `/v1/smart/refresh-prices`, `/v1/smart/stations/search`, `/v1/smart/stations/add`, and `/v1/smart/offline-pack`: refresh prices on a verified snapshot, search/attach a station to a snapshot, and build an offline search pack.
 
 Current live configuration supports acquisition and routing using Google Maps website
@@ -34,6 +34,12 @@ When neither live router is enabled, route requests return 503 before acquisitio
 Demo mode can exercise all stages without live quota. The legacy recommendation/SSE
 endpoints (`/v1/recommendations`, `/v1/recommendations/stream`) share the routing
 switch, while their acquisition behavior remains separate from this flow.
+
+## Progressive jobs
+
+A job progresses from `pending` through optional `partial` revisions to `complete`, `failed` or `cancelled`. Cancellation leaves terminal jobs unchanged. Keep the opaque job ID in memory. Unknown or expired IDs return 404 on poll or cancel. The current web client tries one ordinary search on a missing job or unfamiliar state while online. Superseded requests cannot replace a newer result.
+
+Each process retains at most eight active jobs and 100 total jobs. Each job keeps only its latest result. The combined serialized result budget is 32 MiB, with oldest terminal results evicted first. A revision too large to fit alongside active results fails the job. Jobs expire 300 seconds after the last update or on process shutdown.
 
 ## Acquire once
 
@@ -107,8 +113,10 @@ Omitted options preserve the original search settings. Supported changes include
 gallons, MPG, hourly time value, memberships, payment eligibility, required octane,
 source preference, maximum price age, stop duration, result count and strategy.
 Origin, destination, fuel type, radius and trip mode cannot change in this endpoint.
-Payment changes only filter originally collected quotes; newly selecting cash does
-not retrieve missing cash prices. Quotes without routes cannot enter true-cost ranking.
+Payment changes filter the signed quotes. When none are eligible, `acquisition_needed.reason`
+can be `payment_unavailable` for a payment change or `stale_quotes` for expired prices.
+The web client can then request one separate price refresh using the returned signed trip.
+Missing routes alone do not trigger a price refresh. Quotes without routes cannot enter true-cost ranking.
 `opening_policy` filters closed stations (default `exclude_closed`); see
 [opening status](backend-design.md#opening-status).
 Brand filtering, full-tank fuel balance and ML predictions are not implemented.

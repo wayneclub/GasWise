@@ -1284,7 +1284,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SmartSearch"
+                "$ref": "#/components/schemas/ProgressiveSearchStart"
               }
             }
           },
@@ -1328,6 +1328,49 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ProgressiveSearchPoll"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProgressiveSearchState"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/smart/search-jobs/cancel": {
+      "post": {
+        "summary": "Smart Search Job Cancel",
+        "operationId": "smart_search_job_cancel_v1_smart_search_jobs_cancel_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProgressiveSearchCancel"
               }
             }
           },
@@ -1837,6 +1880,24 @@
           "county_status"
         ],
         "title": "AAASnapshot"
+      },
+      "AcquisitionNeed": {
+        "properties": {
+          "reason": {
+            "type": "string",
+            "enum": [
+              "payment_unavailable",
+              "stale_quotes"
+            ],
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "reason"
+        ],
+        "title": "AcquisitionNeed"
       },
       "AlertConfig": {
         "properties": {
@@ -5046,6 +5107,23 @@
         ],
         "title": "PriceObservation"
       },
+      "ProgressiveSearchCancel": {
+        "properties": {
+          "job_id": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 20,
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "title": "Job Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "job_id"
+        ],
+        "title": "ProgressiveSearchCancel"
+      },
       "ProgressiveSearchPoll": {
         "properties": {
           "job_id": {
@@ -5068,6 +5146,409 @@
         ],
         "title": "ProgressiveSearchPoll"
       },
+      "ProgressiveSearchStart": {
+        "properties": {
+          "excluded_brands": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Excluded Brands"
+          },
+          "preferred_brands": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Preferred Brands"
+          },
+          "excluded_stations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Excluded Stations"
+          },
+          "gallons": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Gallons",
+            "default": "10"
+          },
+          "mpg": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 200.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mpg"
+          },
+          "fuel_cycles": {
+            "items": {
+              "$ref": "#/components/schemas/FuelCycle-Input"
+            },
+            "type": "array",
+            "maxItems": 30,
+            "title": "Fuel Cycles"
+          },
+          "time_value_per_hour": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 500.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Time Value Per Hour",
+            "default": "0"
+          },
+          "payment_type": {
+            "type": "string",
+            "enum": [
+              "cash",
+              "credit",
+              "cash_or_credit"
+            ],
+            "title": "Payment Type",
+            "default": "credit"
+          },
+          "credit_cashback_percent": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Credit Cashback Percent",
+            "description": "User-estimated credit-card reward percentage on the fuel purchase only. Cash receives no reward; eligibility and reward caps are not verified.",
+            "default": "0"
+          },
+          "allow_unknown_payment": {
+            "type": "boolean",
+            "title": "Allow Unknown Payment",
+            "default": false
+          },
+          "unknown_payment_credit_markup": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Unknown Payment Credit Markup",
+            "description": "User assumption added to unknown-payment quotes for credit or all-payment comparison. Not a verified station surcharge.",
+            "default": "0"
+          },
+          "memberships": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "title": "Memberships"
+          },
+          "preferred_sources": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "title": "Preferred Sources"
+          },
+          "strategy": {
+            "type": "string",
+            "enum": [
+              "cheapest_overall",
+              "fastest_stop",
+              "best_value",
+              "on_my_route"
+            ],
+            "title": "Strategy",
+            "default": "cheapest_overall"
+          },
+          "required_octane": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 87.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Required Octane",
+            "description": "Minimum accepted AKI; higher values qualify."
+          },
+          "octane_policy": {
+            "type": "string",
+            "enum": [
+              "verified_only",
+              "regional_estimate"
+            ],
+            "title": "Octane Policy",
+            "default": "regional_estimate"
+          },
+          "max_price_age_minutes": {
+            "type": "integer",
+            "maximum": 10080.0,
+            "minimum": 1.0,
+            "title": "Max Price Age Minutes",
+            "default": 1440
+          },
+          "stop_minutes": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 60.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Stop Minutes",
+            "default": "5"
+          },
+          "max_results": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Max Results",
+            "default": 5
+          },
+          "top_tier_only": {
+            "type": "boolean",
+            "title": "Top Tier Only",
+            "description": "Keep only stations matched to a TOP TIER licensed brand.",
+            "default": false
+          },
+          "prefer_top_tier": {
+            "type": "boolean",
+            "title": "Prefer Top Tier",
+            "description": "Best value may pick a TOP TIER station whose cost is within the margin of the cheapest.",
+            "default": true
+          },
+          "top_tier_margin_per_gallon": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Top Tier Margin Per Gallon",
+            "description": "USD per purchased gallon a TOP TIER pick may cost more.",
+            "default": "0.05"
+          },
+          "opening_policy": {
+            "type": "string",
+            "enum": [
+              "exclude_closed",
+              "require_open",
+              "ignore"
+            ],
+            "title": "Opening Policy",
+            "description": "exclude_closed keeps unknown hours; require_open also excludes unknown hours.",
+            "default": "exclude_closed"
+          },
+          "comparison_station_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "title": "Comparison Station Ids"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/Point"
+          },
+          "destination": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Point"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trip_mode": {
+            "type": "string",
+            "enum": [
+              "round_trip",
+              "on_route"
+            ],
+            "title": "Trip Mode",
+            "default": "round_trip"
+          },
+          "fuel_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "regular",
+                  "midgrade",
+                  "premium",
+                  "diesel"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fuel Type"
+          },
+          "postal_code": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{5}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Postal Code"
+          },
+          "current_state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Z]{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current State",
+            "description": "US origin state fallback; station state takes precedence."
+          },
+          "vehicle_id": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vehicle Id"
+          },
+          "radius_meters": {
+            "type": "number",
+            "maximum": 50000.0,
+            "minimum": 100.0,
+            "title": "Radius Meters",
+            "default": 10000
+          },
+          "force_refresh": {
+            "type": "boolean",
+            "title": "Force Refresh",
+            "default": false
+          },
+          "gasbuddy_page_limit": {
+            "type": "integer",
+            "maximum": 5.0,
+            "minimum": 1.0,
+            "title": "Gasbuddy Page Limit",
+            "default": 1
+          },
+          "station_lookup_limit": {
+            "type": "integer",
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Station Lookup Limit",
+            "default": 0
+          },
+          "calculate_routes": {
+            "type": "boolean",
+            "title": "Calculate Routes",
+            "default": false
+          },
+          "estimate_unrouted_routes": {
+            "type": "boolean",
+            "title": "Estimate Unrouted Routes",
+            "default": false
+          },
+          "route_limit": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Route Limit",
+            "default": 5
+          },
+          "discovery_tiles": {
+            "type": "integer",
+            "maximum": 40.0,
+            "minimum": 1.0,
+            "title": "Discovery Tiles",
+            "default": 1
+          },
+          "maps_detail_limit": {
+            "type": "integer",
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Maps Detail Limit",
+            "default": 0
+          },
+          "supersedes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 20,
+                "pattern": "^[A-Za-z0-9_-]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supersedes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "origin"
+        ],
+        "title": "ProgressiveSearchStart"
+      },
       "ProgressiveSearchState": {
         "properties": {
           "job_id": {
@@ -5080,7 +5561,8 @@
               "pending",
               "partial",
               "complete",
-              "failed"
+              "failed",
+              "cancelled"
             ],
             "title": "Status"
           },
@@ -6705,6 +7187,16 @@
       },
       "SmartResult": {
         "properties": {
+          "acquisition_needed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AcquisitionNeed"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "timings_ms": {
             "additionalProperties": {
               "type": "number"

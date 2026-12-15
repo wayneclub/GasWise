@@ -1,6 +1,5 @@
 """Auditable multi-source rules, not a learned estimate of source accuracy."""
 
-import math
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -12,6 +11,7 @@ from gaswise.contracts.common import Station
 from gaswise.contracts.search import PriceEvidence, Search
 from gaswise.domain.pricing.grades import octane_floor, station_octane_inference
 from gaswise.domain.pricing.payment import infer_payment, source_family
+from gaswise.shared.geo import distance_meters as distance_meters
 
 
 @dataclass
@@ -21,15 +21,6 @@ class Selection:
     quotes: list[Station]
     evidence: list[PriceEvidence]
     reason: str
-
-
-def distance_meters(a, b):
-    p1, p2 = math.radians(a.lat), math.radians(b.lat)
-    h = (
-        math.sin((p2 - p1) / 2) ** 2
-        + math.cos(p1) * math.cos(p2) * math.sin(math.radians(b.lng - a.lng) / 2) ** 2
-    )
-    return 6371000 * 2 * math.asin(math.sqrt(min(1, h)))
 
 
 def search_limit_meters(query) -> float:

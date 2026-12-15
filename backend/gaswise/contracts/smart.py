@@ -28,6 +28,14 @@ class SmartSearch(Search):
     maps_detail_limit: int = Field(default=0, ge=0, le=5)
 
 
+class ProgressiveSearchStart(SmartSearch):
+    supersedes: str | None = Field(default=None, min_length=20, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class ProgressiveSearchCancel(Model):
+    job_id: str = Field(min_length=20, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
+
+
 class ProgressiveSearchPoll(Model):
     job_id: str = Field(min_length=20, max_length=80)
     after_revision: int = Field(default=0, ge=0)
@@ -77,7 +85,12 @@ class SearchCoverage(Model):
     quote_indices: dict[str, int]
 
 
+class AcquisitionNeed(Model):
+    reason: Literal["payment_unavailable", "stale_quotes"]
+
+
 class SmartResult(Model):
+    acquisition_needed: AcquisitionNeed | None = Field(default=None, exclude_if=lambda value: value is None)
     timings_ms: dict[str, float] = Field(default_factory=dict)
     cache_hits: int = Field(default=0, ge=0)
     snapshot: SmartSnapshot
@@ -134,7 +147,7 @@ class SmartRerank(Model):
 
 class ProgressiveSearchState(Model):
     job_id: str
-    status: Literal["pending", "partial", "complete", "failed"]
+    status: Literal["pending", "partial", "complete", "failed", "cancelled"]
     revision: int = Field(ge=0)
     completed_sources: list[str] = Field(default_factory=list, max_length=5)
     result: SmartResult | None = None

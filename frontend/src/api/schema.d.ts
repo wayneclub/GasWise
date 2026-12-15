@@ -582,6 +582,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/smart/search-jobs/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Smart Search Job Cancel */
+        post: operations["smart_search_job_cancel_v1_smart_search_jobs_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/smart/search": {
         parameters: {
             query?: never;
@@ -799,6 +816,14 @@ export interface components {
             regions: components["schemas"]["RegionAverage"][];
             /** County Status */
             county_status: string;
+        };
+        /** AcquisitionNeed */
+        AcquisitionNeed: {
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "payment_unavailable" | "stale_quotes";
         };
         /** AlertConfig */
         AlertConfig: {
@@ -1968,6 +1993,11 @@ export interface components {
             /** Octane */
             octane: number | null;
         };
+        /** ProgressiveSearchCancel */
+        ProgressiveSearchCancel: {
+            /** Job Id */
+            job_id: string;
+        };
         /** ProgressiveSearchPoll */
         ProgressiveSearchPoll: {
             /** Job Id */
@@ -1978,6 +2008,181 @@ export interface components {
              */
             after_revision: number;
         };
+        /** ProgressiveSearchStart */
+        ProgressiveSearchStart: {
+            /** Excluded Brands */
+            excluded_brands?: string[];
+            /** Preferred Brands */
+            preferred_brands?: string[];
+            /** Excluded Stations */
+            excluded_stations?: string[];
+            /**
+             * Gallons
+             * @default 10
+             */
+            gallons: number | string;
+            /** Mpg */
+            mpg?: number | string | null;
+            /** Fuel Cycles */
+            fuel_cycles?: components["schemas"]["FuelCycle-Input"][];
+            /**
+             * Time Value Per Hour
+             * @default 0
+             */
+            time_value_per_hour: number | string;
+            /**
+             * Payment Type
+             * @default credit
+             * @enum {string}
+             */
+            payment_type: "cash" | "credit" | "cash_or_credit";
+            /**
+             * Credit Cashback Percent
+             * @description User-estimated credit-card reward percentage on the fuel purchase only. Cash receives no reward; eligibility and reward caps are not verified.
+             * @default 0
+             */
+            credit_cashback_percent: number | string;
+            /**
+             * Allow Unknown Payment
+             * @default false
+             */
+            allow_unknown_payment: boolean;
+            /**
+             * Unknown Payment Credit Markup
+             * @description User assumption added to unknown-payment quotes for credit or all-payment comparison. Not a verified station surcharge.
+             * @default 0
+             */
+            unknown_payment_credit_markup: number | string;
+            /** Memberships */
+            memberships?: string[];
+            /** Preferred Sources */
+            preferred_sources?: string[];
+            /**
+             * Strategy
+             * @default cheapest_overall
+             * @enum {string}
+             */
+            strategy: "cheapest_overall" | "fastest_stop" | "best_value" | "on_my_route";
+            /**
+             * Required Octane
+             * @description Minimum accepted AKI; higher values qualify.
+             */
+            required_octane?: number | null;
+            /**
+             * Octane Policy
+             * @default regional_estimate
+             * @enum {string}
+             */
+            octane_policy: "verified_only" | "regional_estimate";
+            /**
+             * Max Price Age Minutes
+             * @default 1440
+             */
+            max_price_age_minutes: number;
+            /**
+             * Stop Minutes
+             * @default 5
+             */
+            stop_minutes: number | string;
+            /**
+             * Max Results
+             * @default 5
+             */
+            max_results: number;
+            /**
+             * Top Tier Only
+             * @description Keep only stations matched to a TOP TIER licensed brand.
+             * @default false
+             */
+            top_tier_only: boolean;
+            /**
+             * Prefer Top Tier
+             * @description Best value may pick a TOP TIER station whose cost is within the margin of the cheapest.
+             * @default true
+             */
+            prefer_top_tier: boolean;
+            /**
+             * Top Tier Margin Per Gallon
+             * @description USD per purchased gallon a TOP TIER pick may cost more.
+             * @default 0.05
+             */
+            top_tier_margin_per_gallon: number | string;
+            /**
+             * Opening Policy
+             * @description exclude_closed keeps unknown hours; require_open also excludes unknown hours.
+             * @default exclude_closed
+             * @enum {string}
+             */
+            opening_policy: "exclude_closed" | "require_open" | "ignore";
+            /** Comparison Station Ids */
+            comparison_station_ids?: string[];
+            origin: components["schemas"]["Point"];
+            destination?: components["schemas"]["Point"] | null;
+            /**
+             * Trip Mode
+             * @default round_trip
+             * @enum {string}
+             */
+            trip_mode: "round_trip" | "on_route";
+            /** Fuel Type */
+            fuel_type?: ("regular" | "midgrade" | "premium" | "diesel") | null;
+            /** Postal Code */
+            postal_code?: string | null;
+            /**
+             * Current State
+             * @description US origin state fallback; station state takes precedence.
+             */
+            current_state?: string | null;
+            /** Vehicle Id */
+            vehicle_id?: number | null;
+            /**
+             * Radius Meters
+             * @default 10000
+             */
+            radius_meters: number;
+            /**
+             * Force Refresh
+             * @default false
+             */
+            force_refresh: boolean;
+            /**
+             * Gasbuddy Page Limit
+             * @default 1
+             */
+            gasbuddy_page_limit: number;
+            /**
+             * Station Lookup Limit
+             * @default 0
+             */
+            station_lookup_limit: number;
+            /**
+             * Calculate Routes
+             * @default false
+             */
+            calculate_routes: boolean;
+            /**
+             * Estimate Unrouted Routes
+             * @default false
+             */
+            estimate_unrouted_routes: boolean;
+            /**
+             * Route Limit
+             * @default 5
+             */
+            route_limit: number;
+            /**
+             * Discovery Tiles
+             * @default 1
+             */
+            discovery_tiles: number;
+            /**
+             * Maps Detail Limit
+             * @default 0
+             */
+            maps_detail_limit: number;
+            /** Supersedes */
+            supersedes?: string | null;
+        };
         /** ProgressiveSearchState */
         ProgressiveSearchState: {
             /** Job Id */
@@ -1986,7 +2191,7 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "pending" | "partial" | "complete" | "failed";
+            status: "pending" | "partial" | "complete" | "failed" | "cancelled";
             /** Revision */
             revision: number;
             /** Completed Sources */
@@ -2639,6 +2844,7 @@ export interface components {
         };
         /** SmartResult */
         SmartResult: {
+            acquisition_needed?: components["schemas"]["AcquisitionNeed"] | null;
             /** Timings Ms */
             timings_ms?: {
                 [key: string]: number;
@@ -4674,7 +4880,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SmartSearch"];
+                "application/json": components["schemas"]["ProgressiveSearchStart"];
             };
         };
         responses: {
@@ -4708,6 +4914,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ProgressiveSearchPoll"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProgressiveSearchState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    smart_search_job_cancel_v1_smart_search_jobs_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProgressiveSearchCancel"];
             };
         };
         responses: {

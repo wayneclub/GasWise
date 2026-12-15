@@ -95,8 +95,11 @@ export const api = {
   search: (body: SmartSearchBody, signal?: AbortSignal) =>
     post<SmartResult>('/v1/smart/search', body, signal),
 
-  startSearchJob: (body: SmartSearchBody, signal?: AbortSignal) =>
-    post<ProgressiveSearchState>('/v1/smart/search-jobs/start', body, signal),
+  startSearchJob: (body: SmartSearchBody, signal?: AbortSignal, supersedes?: string | null) =>
+    post<ProgressiveSearchState>('/v1/smart/search-jobs/start', supersedes ? { ...body, supersedes } : body, signal),
+
+  cancelSearchJob: (jobId: string) =>
+    post<ProgressiveSearchState>('/v1/smart/search-jobs/cancel', { job_id: jobId }),
 
   pollSearchJob: (jobId: string, afterRevision: number, signal?: AbortSignal) =>
     post<ProgressiveSearchState>('/v1/smart/search-jobs/poll', { job_id: jobId, after_revision: afterRevision }, signal),

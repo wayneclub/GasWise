@@ -9,6 +9,8 @@ from gaswise.contracts.search import Search
 from gaswise.domain.ports import ProviderError
 from gaswise.domain.pricing.comparison import comparable_prices
 from gaswise.main import create_app
+from gaswise.modules.recommendation.public.queries import decide
+from gaswise.modules.trips.public.queries import estimate_route
 from gaswise.providers.pricing.aggregation import MultiSourceProvider
 from gaswise.services.pricing.search import SearchService
 from tests.support.comparison import (
@@ -152,6 +154,15 @@ async def test_winner_remains_cheaper_across_comparable_ranges():
     ]
     result = await SearchService(Prices(records), "google").search(Search(origin=ORIGIN))
     assert result.decision.status == "robust"
+
+    # A geometric route weakens confidence even when the runner-up's cost stays identical.
+    winner, runner = result.results
+    estimate = estimate_route(ORIGIN, ORIGIN, runner.station.location, result.baseline_route)
+    assert estimate.distance_meters == runner.route.distance_meters
+    estimated_runner = runner.model_copy(update={"route": estimate})
+    decision = decide([winner, estimated_runner], result.source_statuses, result.strategy)
+    assert decision.recommended_station_id == result.decision.recommended_station_id
+    assert decision.status == "uncertain"
 
 
 def test_gasbuddy_endpoint_disabled_is_explicit():

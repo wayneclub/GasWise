@@ -5,7 +5,9 @@ from gaswise.api.operations import OperationRunner
 from gaswise.app.runtime import Services
 from gaswise.contracts.offline import OfflineSearchPack
 from gaswise.contracts.smart import (
+    ProgressiveSearchCancel,
     ProgressiveSearchPoll,
+    ProgressiveSearchStart,
     ProgressiveSearchState,
     SmartOfflineRequest,
     SmartPriceRefresh,
@@ -28,11 +30,13 @@ router = APIRouter()
 
 
 @router.post("/v1/smart/search-jobs/start", response_model=ProgressiveSearchState, dependencies=[Depends(authorize)])
-async def smart_search_job_start(query: SmartSearch, *, services: Services = Depends(get_services)):
+async def smart_search_job_start(query: ProgressiveSearchStart, *, services: Services = Depends(get_services)):
     if query.calculate_routes and services.smart.demo is None and services.smart.router is None:
         raise HTTPException(503, "smart_routing_not_configured")
     try:
-        return await services.smart.start_progressive_search(query)
+        # The previous job token belongs only to this request, never a signed snapshot.
+        search = SmartSearch.model_validate(query.model_dump(exclude={"supersedes"}))
+        return await services.smart.start_progressive_search(search, supersedes=query.supersedes)
     except ProgressiveSearchCapacityExceeded as error:
         raise HTTPException(429, str(error)) from None
 
@@ -40,6 +44,14 @@ async def smart_search_job_start(query: SmartSearch, *, services: Services = Dep
 @router.post("/v1/smart/search-jobs/poll", response_model=ProgressiveSearchState, dependencies=[Depends(authorize)])
 async def smart_search_job_poll(query: ProgressiveSearchPoll, *, services: Services = Depends(get_services)):
     state = await services.smart.poll_progressive_search(query.job_id, query.after_revision)
+    if state is None:
+        raise HTTPException(404, "progressive_search_job_not_found")
+    return state
+
+
+@router.post("/v1/smart/search-jobs/cancel", response_model=ProgressiveSearchState, dependencies=[Depends(authorize)])
+async def smart_search_job_cancel(query: ProgressiveSearchCancel, *, services: Services = Depends(get_services)):
+    state = await services.smart.cancel_progressive_search(query.job_id)
     if state is None:
         raise HTTPException(404, "progressive_search_job_not_found")
     return state
