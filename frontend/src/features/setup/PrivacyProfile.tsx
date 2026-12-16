@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Field, TextInput } from '../../components/ui'
 import { useI18n } from '../../i18n'
 import { saveIdentity } from '../../lib/identityVault'
-import { exportPrivateBackup, getLocalProfile, importPrivateBackup, requestPersistentStorage, resetLocalProfile, shortProfileId } from '../../lib/localProfile'
+import { MAX_BACKUP_BYTES, exportPrivateBackup, getLocalProfile, importPrivateBackup, requestPersistentStorage, resetLocalProfile, shortProfileId } from '../../lib/localProfile'
 import { DEFAULT_PREFS, type Prefs } from '../../lib/prefs'
 import { useVehicleIdentity } from '../../lib/vehicleIdentity'
 import { clearSmartAlertStorage } from '../../lib/smartAlerts'
@@ -43,6 +43,7 @@ export function PrivacyProfile({ prefs, replace }: { prefs: Prefs; replace: (pre
     if (!file) return
     setBusy(true); setNotice(null)
     try {
+      if (file.size > MAX_BACKUP_BYTES) throw new Error('invalid_backup')
       const restored = await importPrivateBackup(await file.text(), passphrase)
       await replaceFuelAssistant(restored.assistant ?? null)
       if (restored.lifeZones) await replaceLifeZones(restored.lifeZones)

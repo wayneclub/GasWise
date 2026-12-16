@@ -1,6 +1,7 @@
 import type { MessageKey } from './en'
 
 export const zhCN: Record<MessageKey, string> = {
+  'storage.reload': "请重新加载以连接本地存储。",
   'coverage.user_excluded': "已在加油站偏好中排除",
   'offline.download': "下载离线搜索",
   'offline.saving': "保存中…",

@@ -1,3 +1,4 @@
+import { openDatabase } from '../shared/storage'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Station } from '../api/types'
 
@@ -32,16 +33,7 @@ export function favoriteKey(station: {
 }
 
 function openDB(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE, 1)
-    request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains(STORE)) {
-        request.result.createObjectStore(STORE, { keyPath: 'id' })
-      }
-    }
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = request.onblocked = () => reject(new Error('favorites_storage_unavailable'))
-  })
+  return openDatabase(DATABASE, 1, [{ name: STORE, since: 1, keyPath: 'id' }], 'favorites_storage_unavailable')
 }
 
 async function transact<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {

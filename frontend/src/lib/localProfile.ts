@@ -1,3 +1,4 @@
+import { openDatabase } from '../shared/storage'
 import { validIdentity } from './identity'
 import type { Prefs } from './prefs'
 import { normalizePrefs } from './prefs'
@@ -10,6 +11,7 @@ import { loadAllIdentities, saveAllIdentities } from './identityVault'
 const DATABASE = 'gaswise-profile-v1'
 const STORE = 'profile'
 const SLOT = 'current'
+export const MAX_BACKUP_BYTES = 16 * 1024 * 1024
 const ITERATIONS = 310_000
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -39,12 +41,7 @@ interface BackupPayload {
 }
 
 function open(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE, 1)
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE)
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = request.onblocked = () => reject(new Error('profile_storage_unavailable'))
-  })
+  return openDatabase(DATABASE, 1, [{ name: STORE, since: 1 }], 'profile_storage_unavailable')
 }
 
 async function record(value?: LocalProfile | null): Promise<LocalProfile | undefined> {
@@ -100,10 +97,10 @@ function bytes(value: string): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(binary, char => char.charCodeAt(0))
 }
 
-async function key(passphrase: string, salt: Uint8Array<ArrayBuffer>, usages: KeyUsage[]) {
+async function key(passphrase: string, salt: Uint8Array<ArrayBuffer>, usages: KeyUsage[], iterations = ITERATIONS) {
   if (passphrase.length < 8) throw new Error('weak_passphrase')
   const material = await crypto.subtle.importKey('raw', encoder.encode(passphrase), 'PBKDF2', false, ['deriveKey'])
-  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: ITERATIONS }, material, { name: 'AES-GCM', length: 256 }, false, usages)
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations }, material, { name: 'AES-GCM', length: 256 }, false, usages)
 }
 
 export async function exportPrivateBackup(prefs: Prefs, identity: VehicleIdentity | null, passphrase: string): Promise<string> {
@@ -126,17 +123,37 @@ export async function exportPrivateBackup(prefs: Prefs, identity: VehicleIdentit
   }
   const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode('GasWise private backup v1') }, await key(passphrase, salt, ['encrypt']), encoder.encode(JSON.stringify(payload)))
   const envelope: BackupEnvelope = { format: 'gaswise-private-backup', version: 1, kdf: { name: 'PBKDF2', hash: 'SHA-256', iterations: ITERATIONS, salt: base64(salt) }, cipher: { name: 'AES-GCM', iv: base64(iv) }, ciphertext: base64(new Uint8Array(ciphertext)) }
-  return JSON.stringify(envelope)
+  const output = JSON.stringify(envelope)
+  if (output.length > MAX_BACKUP_BYTES) throw new Error('invalid_backup')
+  return output
 }
 
 export async function importPrivateBackup(source: string, passphrase: string): Promise<BackupPayload> {
+  if (source.length > MAX_BACKUP_BYTES || encoder.encode(source).length > MAX_BACKUP_BYTES) throw new Error('invalid_backup')
   let envelope: BackupEnvelope
   try { envelope = JSON.parse(source) as BackupEnvelope } catch { throw new Error('invalid_backup') }
-  if (envelope.format !== 'gaswise-private-backup' || envelope.version !== 1 || envelope.kdf?.iterations !== ITERATIONS) throw new Error('invalid_backup')
+  if (envelope?.format !== 'gaswise-private-backup' || envelope.version !== 1 ||
+      envelope.kdf?.name !== 'PBKDF2' || envelope.kdf.hash !== 'SHA-256' ||
+      !Number.isInteger(envelope.kdf.iterations) || envelope.kdf.iterations < 100_000 || envelope.kdf.iterations > 2_000_000 ||
+      envelope.cipher?.name !== 'AES-GCM' || typeof envelope.cipher.iv !== 'string' ||
+      typeof envelope.kdf.salt !== 'string' || typeof envelope.ciphertext !== 'string') throw new Error('invalid_backup')
   try {
-    const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: bytes(envelope.cipher.iv), additionalData: encoder.encode('GasWise private backup v1') }, await key(passphrase, bytes(envelope.kdf.salt), ['decrypt']), bytes(envelope.ciphertext))
+    const salt = bytes(envelope.kdf.salt)
+    const iv = bytes(envelope.cipher.iv)
+    const ciphertext = bytes(envelope.ciphertext)
+    if (salt.length !== 16 || iv.length !== 12 || ciphertext.length < 16) throw new Error('invalid_backup')
+    const plaintext = await crypto.subtle.decrypt({ name: 'AES-GCM', iv, additionalData: encoder.encode('GasWise private backup v1') },
+      await key(passphrase, salt, ['decrypt'], envelope.kdf.iterations), ciphertext)
     const payload = JSON.parse(decoder.decode(plaintext)) as BackupPayload
-    if (!payload.profile || (payload.identity && !validIdentity(payload.identity))) throw new Error('invalid_backup')
+    if (!payload.profile || !/^[0-9a-f-]{36}$/i.test(payload.profile.id) || !Number.isFinite(Date.parse(payload.profile.createdAt)) ||
+        !payload.prefs || typeof payload.prefs !== 'object' || Array.isArray(payload.prefs) ||
+        (payload.identity != null && !validIdentity(payload.identity)) ||
+        (payload.assistant != null && (!Array.isArray(payload.assistant.events) || !payload.assistant.settings)) ||
+        (payload.lifeZones != null && !Array.isArray(payload.lifeZones)) ||
+        (payload.favorites != null && !Array.isArray(payload.favorites)) ||
+        (payload.vehicleIdentities != null && (typeof payload.vehicleIdentities !== 'object' || Array.isArray(payload.vehicleIdentities)))) {
+      throw new Error('invalid_backup')
+    }
     if (payload.vehicleIdentities) {
       for (const val of Object.values(payload.vehicleIdentities)) {
         if (!validIdentity(val)) throw new Error('invalid_backup')

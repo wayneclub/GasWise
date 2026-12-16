@@ -1,6 +1,7 @@
 import type { MessageKey } from './en'
 
 export const ja: Record<MessageKey, string> = {
+  'storage.reload': "再読み込みしてローカルストレージに再接続してください。",
   'coverage.user_excluded': "給油所の設定で除外済み",
   'offline.download': "オフライン検索を保存",
   'offline.saving': "保存中…",

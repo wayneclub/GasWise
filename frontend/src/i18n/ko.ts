@@ -1,6 +1,7 @@
 import type { MessageKey } from './en'
 
 export const ko: Record<MessageKey, string> = {
+  'storage.reload': "로컬 저장소에 다시 연결하려면 새로고침하세요.",
   'coverage.user_excluded': "주유소 설정에서 제외됨",
   'offline.download': "오프라인 검색 저장",
   'offline.saving': "저장 중…",

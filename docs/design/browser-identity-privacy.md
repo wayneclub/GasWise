@@ -1,6 +1,6 @@
 # Browser-only vehicle identity
 
-> Status: current. Last updated: 2026-12-13.
+> Status: current. Last updated: 2026-12-15.
 
 VIN / plate identifiers remain on the user's browser. GasWise temporarily
 processes a lookup and forwards it to the selected vehicle-data provider, but
@@ -42,6 +42,16 @@ derived from the user-supplied password using PBKDF2-SHA-256, 310,000 iterations
 a fresh 128-bit salt. Neither the password nor derived key is stored. Import verifies
 the authenticated ciphertext and validates the restored identity before replacing
 local data. GasWise cannot recover a forgotten backup password.
+
+Version 1 imports accept PBKDF2-SHA-256 with 100,000–2,000,000 whole iterations,
+a 16-byte salt and a 12-byte AES-GCM IV. The file limit is 16 MiB. Backups also
+carry garage identities, refuel data, favorites and life zones. Push credentials,
+watch state and offline packs stay on the device.
+
+The seven IndexedDB databases retain their existing names and versions. Store
+creation checks both the prior version and store existence in the upgrade
+transaction. Blocked or failed upgrades and version changes prompt a reload.
+Open handles close when another tab requests an upgrade.
 
 After saving private vehicle data, exporting or importing, the frontend asks the
 browser for persistent storage when supported. The browser may decline. The settings

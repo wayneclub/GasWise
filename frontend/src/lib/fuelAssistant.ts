@@ -1,3 +1,4 @@
+import { openDatabase } from '../shared/storage'
 import { api } from '../api/client'
 import { alertCredential } from './smartAlerts'
 
@@ -50,18 +51,7 @@ export function onRefuelRecorded(callback: (detail: RefuelToastEvent) => void): 
 export const DEFAULT_FUEL_ASSISTANT_SETTINGS: FuelAssistantSettings = { weeklyMiles: 200, typicalGallons: 10 }
 
 function open(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      return reject(new Error('fuel_assistant_storage_unavailable'))
-    }
-    const request = indexedDB.open(DATABASE, 1)
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore(EVENTS, { keyPath: 'id' })
-      request.result.createObjectStore(SETTINGS)
-    }
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = request.onblocked = () => reject(new Error('fuel_assistant_storage_unavailable'))
-  })
+  return openDatabase(DATABASE, 1, [{ name: EVENTS, since: 1, keyPath: 'id' }, { name: SETTINGS, since: 1 }], 'fuel_assistant_storage_unavailable')
 }
 
 async function transact<T>(stores: string | string[], mode: IDBTransactionMode,

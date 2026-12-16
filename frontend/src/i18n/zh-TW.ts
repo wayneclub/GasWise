@@ -1,6 +1,7 @@
 import type { MessageKey } from './en'
 
 export const zhTW: Record<MessageKey, string> = {
+  'storage.reload': "請重新載入以連接本機儲存空間。",
   'coverage.user_excluded': "已在加油站偏好中排除",
   'offline.download': "下載離線搜尋",
   'offline.saving': "儲存中…",

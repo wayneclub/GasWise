@@ -1,5 +1,6 @@
 /** Source of truth for UI copy. Other locales must provide every key (type-checked). */
 export const en = {
+  'storage.reload': "Reload to reconnect to local storage.",
   'coverage.user_excluded': "Excluded in your station preferences",
   'offline.download': "Download offline search",
   'offline.saving': "Saving…",

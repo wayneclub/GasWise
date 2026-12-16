@@ -1,3 +1,4 @@
+import { openDatabase } from '../shared/storage'
 import type { Origin } from './geoTypes'
 import type { Station } from '../api/types'
 import { alertCredential, alertWatchKey, isAlertWatched, updateAlertWatch } from './smartAlerts'
@@ -28,16 +29,7 @@ export interface ArbitrageOpportunity {
 }
 
 function openDB(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE, 1)
-    request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains(STORE)) {
-        request.result.createObjectStore(STORE, { keyPath: 'id' })
-      }
-    }
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = request.onblocked = () => reject(new Error('lifezones_storage_unavailable'))
-  })
+  return openDatabase(DATABASE, 1, [{ name: STORE, since: 1, keyPath: 'id' }], 'lifezones_storage_unavailable')
 }
 
 async function transact<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {

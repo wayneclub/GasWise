@@ -1,3 +1,4 @@
+import { openDatabase } from '../shared/storage'
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../api/client'
 import type { OfflineSearchPack, OfflineStation, SmartResult } from '../api/types'
@@ -8,13 +9,7 @@ const SLOT = 'latest'
 const CHANGE = 'gaswise:offline-search-changed'
 
 async function transaction(mode: IDBTransactionMode, value?: OfflineSearchPack | null): Promise<unknown> {
-  if (typeof indexedDB === 'undefined') throw new Error('offline_storage_unavailable')
-  const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open(DATABASE, 1)
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE)
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = request.onblocked = () => reject(new Error('offline_storage_unavailable'))
-  })
+  const db = await openDatabase(DATABASE, 1, [{ name: STORE, since: 1 }], 'offline_storage_unavailable')
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE, mode)
     const store = tx.objectStore(STORE)

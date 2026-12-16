@@ -1,3 +1,4 @@
+import { openDatabase } from '../shared/storage'
 /** Browser-only authenticated encryption. No network, localStorage, or plaintext fallback. */
 import { validIdentity } from './identity'
 import type { VehicleIdentity } from './identityTypes'
@@ -20,28 +21,15 @@ let cachedDb: IDBDatabase | null = null
 let cachedFactory: IDBFactory | null = null
 
 function open(): Promise<IDBDatabase> {
-  if (cachedDb && cachedFactory === indexedDB) {
-    return Promise.resolve(cachedDb)
-  }
-  return new Promise((resolve, reject) => {
-    const factory = indexedDB
-    const request = factory.open(DATABASE, 1)
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE)
-    request.onsuccess = () => {
-      const db = request.result
-      cachedDb = db
-      cachedFactory = factory
-      db.onversionchange = () => {
-        db.close()
-        if (cachedDb === db) cachedDb = null
-      }
-      db.onclose = () => {
-        if (cachedDb === db) cachedDb = null
-      }
-      resolve(db)
-    }
-    request.onerror = () => reject(new Error('private_storage_unavailable'))
-    request.onblocked = () => reject(new Error('private_storage_unavailable'))
+  const factory = indexedDB
+  if (cachedDb && cachedFactory === factory) return Promise.resolve(cachedDb)
+  return openDatabase(DATABASE, 1, [{ name: STORE, since: 1 }], 'private_storage_unavailable').then(db => {
+    cachedDb = db
+    cachedFactory = factory
+    const forget = () => { if (cachedDb === db) cachedDb = null }
+    db.addEventListener('versionchange', forget)
+    db.onclose = forget
+    return db
   })
 }
 

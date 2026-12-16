@@ -57,3 +57,17 @@ it('rejects short backup passwords and malformed files', async () => {
   await expect(exportPrivateBackup(DEFAULT_PREFS, null, 'short')).rejects.toThrow('weak_passphrase')
   await expect(importPrivateBackup('{}', 'long enough')).rejects.toThrow('invalid_backup')
 })
+
+it('rejects malformed algorithm and work-factor metadata before deriving a key', async () => {
+  const derive = vi.spyOn(webcrypto.subtle, 'deriveKey')
+  try {
+    const envelope = { format: 'gaswise-private-backup', version: 1,
+      cipher: { name: 'AES-GCM', iv: btoa('0'.repeat(12)) }, ciphertext: btoa('0'.repeat(16)),
+      kdf: { name: 'PBKDF2', hash: 'SHA-256', iterations: 310000, salt: btoa('0'.repeat(16)) } }
+    for (const change of [{ name: 'other' }, { hash: 'SHA-1' }, { iterations: 99999 }, { iterations: 2000001 }, { iterations: 100000.5 }]) {
+      const value = JSON.stringify({ ...envelope, kdf: { ...envelope.kdf, ...change } })
+      await expect(importPrivateBackup(value, 'correct horse')).rejects.toThrow('invalid_backup')
+    }
+    expect(derive).not.toHaveBeenCalled()
+  } finally { derive.mockRestore() }
+})

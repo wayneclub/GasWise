@@ -1,6 +1,7 @@
 import type { MessageKey } from './en'
 
 export const es: Record<MessageKey, string> = {
+  'storage.reload': "Recarga para volver a conectar el almacenamiento local.",
   'coverage.user_excluded': "Excluida en tus preferencias",
   'offline.download': "Descargar búsqueda sin conexión",
   'offline.saving': "Guardando…",

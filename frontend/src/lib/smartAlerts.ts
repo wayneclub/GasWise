@@ -1,3 +1,4 @@
+import { openDatabase } from '../shared/storage'
 import { api, type AlertAuth, type AlertWatch } from '../api/client'
 
 const DATABASE = 'gaswise-alerts-v1'
@@ -6,15 +7,7 @@ const WATCHES = 'watches'
 const SLOT = 'current'
 
 function open(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE, 2)
-    request.onupgradeneeded = () => {
-      if (!request.result.objectStoreNames.contains(STORE)) request.result.createObjectStore(STORE)
-      if (!request.result.objectStoreNames.contains(WATCHES)) request.result.createObjectStore(WATCHES)
-    }
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = request.onblocked = () => reject(new Error('alert_storage_unavailable'))
-  })
+  return openDatabase(DATABASE, 2, [{ name: STORE, since: 1 }, { name: WATCHES, since: 2 }], 'alert_storage_unavailable')
 }
 
 async function credential(value?: AlertAuth | null): Promise<AlertAuth | null> {
