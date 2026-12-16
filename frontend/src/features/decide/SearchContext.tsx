@@ -1,3 +1,4 @@
+import { effectiveGarage } from '../../lib/prefs'
 import { ArrowClockwiseIcon, CarIcon, MapPinIcon, NavigationArrowIcon } from '@phosphor-icons/react'
 import { type ReactNode, useState } from 'react'
 import { Button } from '../../components/ui'
@@ -40,12 +41,7 @@ export function SearchContext({
   const { t } = useI18n()
   const [expanded, setExpanded] = useState(false)
   const busy = locating || searching
-  const garageList: SavedVehicle[] =
-    prefs.garage && prefs.garage.length > 0
-      ? prefs.garage
-      : prefs.vehicle
-        ? [prefs.vehicle]
-        : []
+  const garageList = effectiveGarage(prefs)
 
   return (
     <section aria-label={t('context.title')} className="liquid-panel my-3 rounded-box">

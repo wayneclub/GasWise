@@ -73,7 +73,6 @@ export function VehiclePicker({
           combinedMpg: v.combined_mpg,
           imageUrl: initialPhoto && !initialPhoto.startsWith('/vehicles/') ? initialPhoto : undefined,
         })
-        setIdentity(null)
         setEditing(false)
         setQuestion(null)
         setText('')

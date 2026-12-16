@@ -218,11 +218,8 @@ export function saveIdentity(identity: VehicleIdentity | null, vehicleId?: numbe
       } else {
         delete currentVault.vehicles[vehicleId]
       }
-      // If the active identity was this vehicle, update active as well
-      const activeVehicleId = (currentVault.active?.value as { vehicle_id?: number })?.vehicle_id
-      if (activeVehicleId === vehicleId || currentVault.active === null) {
-        currentVault.active = identity
-      }
+      // A keyed edit supersedes any old unkeyed copy of the same identity.
+      if (currentVault.active?.value.vehicle_id === vehicleId) currentVault.active = null
     } else {
       currentVault.active = identity
       const vId = (identity?.value as { vehicle_id?: number })?.vehicle_id
@@ -259,10 +256,9 @@ export function saveAllIdentities(
     }
     if (activeIdentity && !validIdentity(activeIdentity)) throw new Error('invalid_identity')
 
-    const firstVehicle = (Object.values(vehicles)[0] as VehicleIdentity | undefined) ?? null
     const payload: VaultPayload = {
       version: 2,
-      active: activeIdentity ?? firstVehicle,
+      active: activeIdentity ?? null,
       vehicles,
     }
     await encryptAndSave(payload)

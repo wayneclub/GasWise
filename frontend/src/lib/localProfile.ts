@@ -158,7 +158,13 @@ export async function importPrivateBackup(source: string, passphrase: string): P
       for (const val of Object.values(payload.vehicleIdentities)) {
         if (!validIdentity(val)) throw new Error('invalid_backup')
       }
-      await saveAllIdentities(payload.vehicleIdentities, payload.identity).catch(() => {})
+    }
+    const id = payload.identity?.value.vehicle_id ?? payload.prefs.vehicle?.id
+    const vehicles = payload.vehicleIdentities ?? {}
+    if (id != null && payload.identity) vehicles[id] ??= payload.identity
+    payload.vehicleIdentities = vehicles
+    if (typeof indexedDB !== 'undefined') {
+      await saveAllIdentities(vehicles, id == null ? payload.identity : null)
     }
     await replaceLocalProfile(payload.profile)
     return { ...payload, prefs: normalizePrefs(payload.prefs) }

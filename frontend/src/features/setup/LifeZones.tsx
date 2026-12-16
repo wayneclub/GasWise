@@ -1,3 +1,4 @@
+import { vehicleMpg } from '../../entities/vehicle'
 import { useEffect, useState } from 'react'
 import { api } from '../../api/client'
 import { Button, TextInput } from '../../components/ui'
@@ -84,7 +85,7 @@ export function LifeZones({ prefs, onSelect }: { prefs: Prefs; onSelect?: (zone:
   const homeZone = zones.find(z => z.kind === 'home')
   const workZone = zones.find(z => z.kind === 'work')
   const arbitrage: ArbitrageOpportunity | null = (homeZone && workZone)
-    ? calculateArbitrage(homeZone, workZone, prefs.gallons, Number(prefs.vehicle?.combinedMpg ?? prefs.mpg ?? 25))
+    ? calculateArbitrage(homeZone, workZone, prefs.gallons, vehicleMpg(prefs.vehicle, prefs.mpg).value)
     : null
 
   const hasHome = Boolean(homeZone)

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import type { VehicleIdentity } from './identityTypes'
 export type { VehicleIdentity } from './identityTypes'
 import {
@@ -17,6 +17,7 @@ export interface VehicleIdentityContextValue {
   getVehicleIdentity: (vehicleId?: number | null) => VehicleIdentity | null
   setVehicleIdentity: (vehicleId: number, identity: VehicleIdentity | null) => void
   identities: Record<number, VehicleIdentity>
+  replaceIdentities?: (map: Record<number, VehicleIdentity>, legacy: VehicleIdentity | null) => void
   storageStatus?: 'encrypted' | 'session'
   storageError?: boolean
   ready?: boolean
@@ -46,7 +47,9 @@ export function useEncryptedVehicleIdentity(activeVehicleId?: number | null) {
     Promise.all([loadIdentity(), loadAllIdentities()])
       .then(([single, map]) => {
         if (!active) return
-        setLegacyIdentity(single)
+        const id = single?.value.vehicle_id
+        if (id != null && single) map[id] ??= single
+        setLegacyIdentity(id == null ? single : null)
         setIdentities(map)
         setStorageStatus('encrypted')
         setReady(true)
@@ -62,53 +65,18 @@ export function useEncryptedVehicleIdentity(activeVehicleId?: number | null) {
     }
   }, [])
 
-  // Derived active identity:
-  // If activeVehicleId is provided and exists in identities, use that.
-  // Otherwise fallback to legacyIdentity.
-  const currentIdentity = useMemo<VehicleIdentity | null>(() => {
-    if (typeof activeVehicleId === 'number' && identities[activeVehicleId]) {
-      return identities[activeVehicleId]
-    }
-    return legacyIdentity
-  }, [activeVehicleId, identities, legacyIdentity])
+  // Unassigned legacy data is only visible when no vehicle is selected.
+  const currentIdentity = activeVehicleId == null ? legacyIdentity : identities[activeVehicleId] ?? null
 
   // Get identity for a specific vehicleId
   const getVehicleIdentity = useCallback(
     (vehicleId?: number | null): VehicleIdentity | null => {
       if (typeof vehicleId === 'number') {
-        return identities[vehicleId] ?? (activeVehicleId === vehicleId ? legacyIdentity : null)
+        return identities[vehicleId] ?? null
       }
       return currentIdentity
     },
-    [identities, activeVehicleId, legacyIdentity, currentIdentity],
-  )
-
-  // Set identity for the active vehicle
-  const setIdentity = useCallback(
-    (value: VehicleIdentity | null) => {
-      if (typeof activeVehicleId === 'number') {
-        setIdentities((prev) => {
-          const next = { ...prev }
-          if (value) next[activeVehicleId] = value
-          else delete next[activeVehicleId]
-          return next
-        })
-      }
-      setLegacyIdentity(value)
-
-      if (!supportsIdentityVault()) return
-      void saveIdentity(value, activeVehicleId)
-        .then(() => {
-          setStorageStatus('encrypted')
-          setStorageError(false)
-          if (value) void requestPersistentStorage()
-        })
-        .catch(() => {
-          setStorageStatus('session')
-          setStorageError(true)
-        })
-    },
-    [activeVehicleId],
+    [identities, currentIdentity],
   )
 
   // Set identity for a specific vehicleId
@@ -121,9 +89,6 @@ export function useEncryptedVehicleIdentity(activeVehicleId?: number | null) {
         return next
       })
 
-      if (activeVehicleId === vehicleId || legacyIdentity === null) {
-        setLegacyIdentity(value)
-      }
 
       if (!supportsIdentityVault()) return
       void saveVehicleIdentity(vehicleId, value)
@@ -137,11 +102,32 @@ export function useEncryptedVehicleIdentity(activeVehicleId?: number | null) {
           setStorageError(true)
         })
     },
-    [activeVehicleId, legacyIdentity],
+    [],
+  )
+
+  const setIdentity = useCallback(
+    (value: VehicleIdentity | null) => {
+      const target = value?.value.vehicle_id ?? activeVehicleId
+      if (target != null) return setVehicleIdentity(target, value)
+      setLegacyIdentity(value)
+      if (supportsIdentityVault()) void saveIdentity(value).then(() => {
+        setStorageStatus('encrypted')
+        setStorageError(false)
+        if (value) void requestPersistentStorage()
+      }).catch(() => {
+        setStorageStatus('session')
+        setStorageError(true)
+      })
+    },
+    [activeVehicleId, setVehicleIdentity],
   )
 
   return {
     identity: currentIdentity,
+    replaceIdentities(map: Record<number, VehicleIdentity>, legacy: VehicleIdentity | null) {
+      setIdentities(map)
+      setLegacyIdentity(legacy)
+    },
     setIdentity,
     getVehicleIdentity,
     setVehicleIdentity,

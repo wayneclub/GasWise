@@ -67,14 +67,11 @@ function stationCount(result: SmartResult): number {
   return Math.max(keys.size, result.snapshot.inventory?.length ?? 0)
 }
 
-/** Deterministic, explainable confidence for the top pick (frontend-plan.md section 4). */
-/** A price only counts as old after a full day; same-day updates are normal for pump prices. */
-export const STALE_PRICE_MINUTES = 24 * 60
-
-export function freshnessKey(ageMinutes: number | null | undefined): MessageKey {
-  if (ageMinutes == null) return 'freshness.unknown'
-  if (ageMinutes <= 60) return 'freshness.fresh'
-  return ageMinutes <= STALE_PRICE_MINUTES ? 'freshness.today' : 'freshness.stale'
+export function freshnessKey(freshness: RankedStation['freshness'] | null | undefined): MessageKey {
+  if (freshness === 'fresh') return 'freshness.fresh'
+  if (freshness === 'aging') return 'freshness.today'
+  if (freshness === 'stale') return 'freshness.stale'
+  return 'freshness.unknown'
 }
 
 /**
@@ -104,11 +101,10 @@ export function assess(result: SmartResult, primary: StrategyKey = 'best_value')
     reasons.push({ key: "coverage.estimated_route" })
   }
 
-  const ageMinutes = row?.price_age_minutes
-  if (row && ageMinutes == null) {
+  if (row && (!row.freshness || row.freshness === 'unknown')) {
     lower('medium')
     reasons.push({ key: 'reason.unknownTime' })
-  } else if (ageMinutes != null && ageMinutes > STALE_PRICE_MINUTES) {
+  } else if (row?.freshness === 'stale') {
     lower('low')
     reasons.push({ key: 'reason.stale' })
   }

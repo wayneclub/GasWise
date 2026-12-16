@@ -1,3 +1,4 @@
+import { effectiveGarage } from './lib/prefs'
 import { AsyncPanel } from './components/AsyncPanel'
 import { BellIcon, CheckCircleIcon, GasPumpIcon, GearSixIcon, UserIcon, WrenchIcon } from '@phosphor-icons/react'
 import { lazy, useEffect, useState } from 'react'
@@ -87,7 +88,7 @@ export function ServiceTabs({ prefs, update, replace }: { prefs: Prefs; update: 
       <AsyncPanel>
         {visitedTabs.includes('parts') ? <Parts
           vehicle={prefs.vehicle}
-          garage={prefs.garage && prefs.garage.length > 0 ? prefs.garage : (prefs.vehicle ? [prefs.vehicle] : [])}
+          garage={effectiveGarage(prefs)}
           onSelectVehicle={(car) =>
             update({
               vehicle: car,

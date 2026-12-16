@@ -104,7 +104,7 @@ export function calculateArbitrage(
   fromZone: LifeZone,
   toZone: LifeZone,
   gallons: number,
-  mpg: number,
+  mpg: number | null,
   overrideDetourMiles?: number
 ): ArbitrageOpportunity | null {
   if (!fromZone.lastObservedPrice || !toZone.lastObservedPrice) return null
@@ -112,9 +112,9 @@ export function calculateArbitrage(
   if (priceDiff <= 0) return null
 
   const detourMiles = overrideDetourMiles ?? Math.round(estimateDistanceMiles(fromZone.origin, toZone.origin) * 10) / 10
-  const effectiveMpg = mpg > 0 ? mpg : 25
+  if (!mpg || mpg <= 0) return null
   const grossSavings = Math.round(priceDiff * gallons * 100) / 100
-  const detourCost = Math.round(((detourMiles / effectiveMpg) * toZone.lastObservedPrice) * 100) / 100
+  const detourCost = Math.round(((detourMiles / mpg) * toZone.lastObservedPrice) * 100) / 100
   const netSavings = Math.round((grossSavings - detourCost) * 100) / 100
 
   return {

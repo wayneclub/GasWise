@@ -1,3 +1,4 @@
+import { vehicleMpg } from '../../entities/vehicle'
 import { GasPumpIcon, PlusIcon } from '@phosphor-icons/react'
 import { useCallback, useEffect, useState } from 'react'
 import { Button } from '../../components/ui'
@@ -35,8 +36,9 @@ function toDatetimeLocal(isoOrDate: string | Date): string {
 
 export function RefuelLog({ prefs }: { prefs: Prefs }) {
   const { t } = useI18n()
-  const mpg = Number(prefs.vehicle?.combinedMpg ?? prefs.mpg ?? 0)
-  const mpgBasis = prefs.vehicle ? ('epa_vehicle' as const) : ('manual_mpg' as const)
+  const mileage = vehicleMpg(prefs.vehicle, prefs.mpg)
+  const mpg = mileage.value ?? 0
+  const mpgBasis = mileage.basis === 'verified' ? ('epa_vehicle' as const) : ('manual_mpg' as const)
 
   const [settings, setSettings] = useState<FuelAssistantSettings>(DEFAULT_FUEL_ASSISTANT_SETTINGS)
   const [events, setEvents] = useState<RefuelEvent[]>([])

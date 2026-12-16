@@ -107,3 +107,17 @@ it('preserves the displayed result when connectivity is lost during reranking', 
   expect(session.result.current.error?.code).toBe('network_unavailable')
   expect(session.result.current.reranking).toBe(false)
 })
+
+it('discards late results when transport cancellation is ineffective', async () => {
+  vi.spyOn(AbortController.prototype, 'abort').mockImplementation(() => {})
+  let release!: (value: Response) => void
+  vi.spyOn(globalThis, 'fetch')
+    .mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+    .mockResolvedValueOnce(respond({ ...fixture, signature: 'new' }))
+  const session = renderHook(() => useFuelSession(DEFAULT_PREFS))
+  let first!: Promise<void>
+  await act(async () => { first = session.result.current.start(initial) })
+  await act(async () => session.result.current.start({ override: { lat: 35, lng: -118 } }))
+  await act(async () => { release(respond({ ...fixture, signature: 'old' })); await first })
+  expect(session.result.current.result?.signature).toBe('new')
+})

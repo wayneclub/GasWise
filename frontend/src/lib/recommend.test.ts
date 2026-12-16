@@ -60,7 +60,8 @@ describe('assess', () => {
     sameDay.ranking!.results[0].price_age_minutes = 6 * 60
     expect(assess(sameDay).reasons).not.toContainEqual({ key: 'reason.stale' })
     const stale = clone()
-    stale.ranking!.results[0].price_age_minutes = 25 * 60
+    stale.ranking!.results[0].price_age_minutes = 361
+    stale.ranking!.results[0].freshness = 'stale'
     expect(assess(stale).level).toBe('low')
     expect(assess(stale).reasons).toContainEqual({ key: 'reason.stale' })
     const thin = clone()
@@ -92,10 +93,10 @@ describe('positive signals', () => {
     expect(assessment.positives).toEqual([{ key: 'good.corroborated', vars: { count: 3 } }, { key: 'hours.open' }])
   })
 
-  it('labels freshness by age with a one-day stale threshold', () => {
-    expect(freshnessKey(30)).toBe('freshness.fresh')
-    expect(freshnessKey(23 * 60)).toBe('freshness.today')
-    expect(freshnessKey(25 * 60)).toBe('freshness.stale')
+  it('uses backend freshness labels', () => {
+    expect(freshnessKey('fresh')).toBe('freshness.fresh')
+    expect(freshnessKey('aging')).toBe('freshness.today')
+    expect(freshnessKey('stale')).toBe('freshness.stale')
     expect(freshnessKey(null)).toBe('freshness.unknown')
   })
 })

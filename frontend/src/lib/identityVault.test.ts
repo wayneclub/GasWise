@@ -105,3 +105,12 @@ it('supports saving, loading, and isolating identities for multiple distinct veh
   expect(await loadIdentity(202)).toEqual(plateCar2)
   expect(await loadIdentity()).toEqual(vinCar1)
 })
+
+it('does not select the first stored VIN for an unrelated vehicle', async () => {
+  await saveVehicleIdentity(101, identity)
+  expect(await loadIdentity(101)).toEqual(identity)
+  expect(await loadIdentity(102)).toBeNull()
+  expect(await loadIdentity()).toBeNull()
+  await saveVehicleIdentity(101, null)
+  expect(await loadAllIdentities()).toEqual({})
+})

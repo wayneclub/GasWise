@@ -80,6 +80,11 @@ export const DEFAULT_PREFS: Prefs = {
 const KEY = 'gaswise.prefs.v1'
 
 // Only user choices live here. Fuel search recovery uses short-lived sessionStorage separately.
+export function effectiveGarage({ garage, vehicle }: Pick<Prefs, 'garage' | 'vehicle'>): SavedVehicle[] {
+  if (garage?.length) return garage
+  return vehicle ? [vehicle] : []
+}
+
 export function normalizePrefs(value: unknown, restoreFuelSession = false): Prefs {
   const parsed = value && typeof value === 'object' ? value as Partial<Prefs> : {}
   const saved = Object.fromEntries(Object.keys(DEFAULT_PREFS).filter(key=>key in parsed).map(key=>[key,parsed[key as keyof Prefs]])) as Partial<Prefs>

@@ -129,6 +129,12 @@ export function useFuelSession(prefs: Prefs, active = true) {
   const needsRecoveryCheck = useRef(expired)
   const retryDelay = useRef(120000)
   const locationRequest = useRef(0)
+  const sequence = useRef(0)
+  const beginRequest = useCallback(() => {
+    const id = ++sequence.current
+    const abort = new AbortController()
+    return { abort, stale: () => id !== sequence.current || abort.signal.aborted }
+  }, [])
   const activeJob = useRef<string | null>(null)
   const controller = useRef<AbortController | null>(null)
   const rerankController = useRef<AbortController | null>(null)
@@ -154,7 +160,7 @@ export function useFuelSession(prefs: Prefs, active = true) {
     rerankController.current?.abort()
     setReranking(false)
     lastTrackedOrigin.current = at
-    const abort = new AbortController()
+    const { abort, stale } = beginRequest()
     controller.current = abort
     const hasExistingResult = !!resultRef.current
     if (!hasExistingResult && !background) {
@@ -181,6 +187,7 @@ export function useFuelSession(prefs: Prefs, active = true) {
         try {
           next = await api.refreshPrices(held.snapshot, held.signature, rankOptions(requestedPrefs), abort.signal)
         } catch (caught) {
+          if (stale()) return
           // Expired/restart-invalid signatures need one new transaction, not an upstream retry loop.
           if (!(caught instanceof ApiError) || caught.status !== 409 ||
               !['snapshot_expired', 'invalid_snapshot_signature'].includes(caught.code)) throw caught
@@ -192,7 +199,7 @@ export function useFuelSession(prefs: Prefs, active = true) {
           abort.signal,
           activeJob,
           (revision) => {
-            if (abort.signal.aborted) return
+            if (stale()) return
             resultRef.current = revision
             setResult(revision)
             setExpired(false)
@@ -200,7 +207,7 @@ export function useFuelSession(prefs: Prefs, active = true) {
           },
         )
       }
-      if (abort.signal.aborted) return
+      if (stale()) return
       lastRankKey.current = JSON.stringify([rankOptions(requestedPrefs), requestedPrefs.vehicle?.id ?? null])
       resultRef.current = next
       setResult(next)
@@ -219,17 +226,17 @@ export function useFuelSession(prefs: Prefs, active = true) {
               gasbuddy_page_limit: backgroundGasBuddyPageLimit(requestedPrefs),
               force_refresh: false,
             }, abort.signal)
-            if (abort.signal.aborted) return
+            if (stale()) return
             resultRef.current = latest
             setResult(latest)
           } catch {
             // Non-fatal: keep the fast one-page result if background coverage fails.
           }
         }
-        if (abort.signal.aborted || !latest.ranking?.results.some((r) => r.route.source === 'straight_line_estimate')) return
+        if (stale() || !latest.ranking?.results.some((r) => r.route.source === 'straight_line_estimate')) return
         void api.routes(latest.snapshot, latest.signature, abort.signal, 3)
           .then((routed) => {
-            if (!abort.signal.aborted && routed.ranking) {
+            if (!stale() && routed.ranking) {
               resultRef.current = routed
               setResult(routed)
             }
@@ -240,15 +247,15 @@ export function useFuelSession(prefs: Prefs, active = true) {
       }
       void enhance()
     } catch (caught) {
-      if (abort.signal.aborted) return
+      if (stale()) return
       const apiError = caught instanceof ApiError ? caught : new ApiError(0, 'unexpected_error')
       setError({ kind: 'api', code: apiError.code, retryAfterSeconds: apiError.retryAfterSeconds, at: Date.now() })
       retryDelay.current = Math.min(600000, retryDelay.current * 2)
       setPhase(background && resultRef.current ? 'ready' : 'error')
     } finally {
-      if (!abort.signal.aborted) { setRefreshing(false); setCompleting(false) }
+      if (!stale()) { setRefreshing(false); setCompleting(false) }
     }
-  }, [])
+  }, [beginRequest])
 
   const start = useCallback(
     async (options: { override?: Origin; label?: string; userInitiated?: boolean } = {}) => {
@@ -309,47 +316,48 @@ export function useFuelSession(prefs: Prefs, active = true) {
     if (!held) throw new ApiError(409, 'snapshot_expired')
     controller.current?.abort()
     rerankController.current?.abort()
-    const abort = new AbortController()
+    const { abort, stale } = beginRequest()
     controller.current = abort
     setReranking(false)
     setCompleting(false)
     setRefreshing(true)
     try {
       const next = await api.addStation(held.snapshot, held.signature, text, placeId, abort.signal)
-      if (abort.signal.aborted) throw new DOMException('Aborted', 'AbortError')
+      if (stale()) throw new DOMException('Aborted', 'AbortError')
       resultRef.current = next
       setResult(next)
       setExpired(false)
       setError(null)
       setPhase('ready')
     } catch (caught) {
+      if (stale()) throw new DOMException('Aborted', 'AbortError')
       if (caught instanceof ApiError && caught.status === 409) setExpired(true)
       throw caught
     } finally {
-      if (!abort.signal.aborted) setRefreshing(false)
+      if (!stale()) setRefreshing(false)
     }
-  }, [])
+  }, [beginRequest])
 
   const expandRoutes = useCallback(async () => {
     if (!result) return
     controller.current?.abort()
     rerankController.current?.abort()
     setReranking(false)
-    const abort = new AbortController()
+    const { abort, stale } = beginRequest()
     controller.current = abort
     setPhase('searching'); setError(null)
     try {
       const next = await api.routes(result.snapshot, result.signature, abort.signal, 100)
-      if (abort.signal.aborted) return
+      if (stale()) return
       resultRef.current = next
       setResult(next); setPhase('ready')
     } catch (caught) {
-      if (abort.signal.aborted) return
+      if (stale()) return
       if (caught instanceof ApiError && caught.status === 409) setExpired(true)
       else setError({ kind: 'api', code: caught instanceof ApiError ? caught.code : 'unexpected_error', at: Date.now() })
       setPhase('ready')
     }
-  }, [result])
+  }, [beginRequest, result])
 
   useEffect(() => {
     if (searchKey !== lastSearchKey.current) {
@@ -360,11 +368,11 @@ export function useFuelSession(prefs: Prefs, active = true) {
       return () => window.clearTimeout(timer)
     }
     if (rankKey === lastRankKey.current || !result || phase !== 'ready' || navigator.onLine === false) return
-    const abort = new AbortController()
+    const { abort, stale } = beginRequest()
     rerankController.current?.abort()
     rerankController.current = abort
     const timer = window.setTimeout(async () => {
-      if (abort.signal.aborted || !navigator.onLine) return
+      if (stale() || !navigator.onLine) return
       // A late enrichment or partial revision must not replace the updated ranking.
       controller.current?.abort()
       setRefreshing(false)
@@ -374,13 +382,13 @@ export function useFuelSession(prefs: Prefs, active = true) {
       try {
         const options = rankOptions(prefsRef.current)
         let next = await api.rerank(result.snapshot, result.signature, options, abort.signal)
-        if (abort.signal.aborted) return
+        if (stale()) return
         const reason = next.acquisition_needed?.reason
         if (reason === 'payment_unavailable' || reason === 'stale_quotes') {
           if (!navigator.onLine) throw new ApiError(0, 'network_unavailable')
           // The backend requested a price-only refresh. Preserve the signed trip and reusable routes.
           next = await api.refreshPrices(next.snapshot, next.signature, options, abort.signal)
-          if (abort.signal.aborted) return
+          if (stale()) return
           lastCheck.current = Date.now()
           setExpired(false)
         }
@@ -388,19 +396,19 @@ export function useFuelSession(prefs: Prefs, active = true) {
         setResult(next)
         setError(null)
       } catch (caught) {
-        if (abort.signal.aborted) return
+        if (stale()) return
         if (caught instanceof ApiError && caught.status === 409) setExpired(true)
         else if (caught instanceof ApiError)
           setError({ kind: 'api', code: caught.code, retryAfterSeconds: caught.retryAfterSeconds, at: Date.now() })
       } finally {
-        if (!abort.signal.aborted) setReranking(false)
+        if (!stale()) setReranking(false)
       }
     }, 250)
     return () => {
       window.clearTimeout(timer)
       abort.abort()
     }
-  }, [rankKey, searchKey, result, origin, phase, search])
+  }, [beginRequest, rankKey, searchKey, result, origin, phase, search])
 
   useEffect(() => {
     if (!result) return
@@ -482,6 +490,7 @@ export function useFuelSession(prefs: Prefs, active = true) {
   }, [active, originKind, origin, phase, refreshing, reranking, search])
 
   useEffect(() => () => {
+    sequence.current++
     locationRequest.current++
     controller.current?.abort()
     rerankController.current?.abort()

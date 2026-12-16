@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Field, TextInput } from '../../components/ui'
 import { useI18n } from '../../i18n'
-import { saveIdentity } from '../../lib/identityVault'
+import { saveAllIdentities } from '../../lib/identityVault'
 import { MAX_BACKUP_BYTES, exportPrivateBackup, getLocalProfile, importPrivateBackup, requestPersistentStorage, resetLocalProfile, shortProfileId } from '../../lib/localProfile'
 import { DEFAULT_PREFS, type Prefs } from '../../lib/prefs'
 import { useVehicleIdentity } from '../../lib/vehicleIdentity'
@@ -14,7 +14,7 @@ type Notice = 'exported' | 'imported' | 'cleared' | 'error' | null
 
 export function PrivacyProfile({ prefs, replace }: { prefs: Prefs; replace: (prefs: Prefs) => void }) {
   const { t, locale } = useI18n()
-  const { identity, setIdentity } = useVehicleIdentity()
+  const { identity, replaceIdentities } = useVehicleIdentity()
   const [profile, setProfile] = useState('…')
   const [passphrase, setPassphrase] = useState('')
   const [file, setFile] = useState<File | null>(null)
@@ -48,8 +48,7 @@ export function PrivacyProfile({ prefs, replace }: { prefs: Prefs; replace: (pre
       await replaceFuelAssistant(restored.assistant ?? null)
       if (restored.lifeZones) await replaceLifeZones(restored.lifeZones)
       if (restored.favorites) await replaceFavorites(restored.favorites)
-      await saveIdentity(restored.identity)
-      setIdentity(restored.identity)
+      replaceIdentities?.(restored.vehicleIdentities ?? {}, restored.prefs.vehicle ? null : restored.identity)
       replace(restored.prefs)
       setProfile(shortProfileId(restored.profile))
       setNotice('imported')
@@ -65,8 +64,8 @@ export function PrivacyProfile({ prefs, replace }: { prefs: Prefs; replace: (pre
       await clearFuelAssistant()
       await clearLifeZones()
       await clearFavorites()
-      await saveIdentity(null)
-      setIdentity(null)
+      await saveAllIdentities({})
+      replaceIdentities?.({}, null)
       localStorage.clear()
       sessionStorage.clear()
       replace(DEFAULT_PREFS)

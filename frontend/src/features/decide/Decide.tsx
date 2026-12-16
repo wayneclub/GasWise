@@ -1,3 +1,4 @@
+import { vehicleMpg } from '../../entities/vehicle'
 import { NamedStationSearch } from './NamedStationSearch'
 import { CaretDownIcon, GasPumpIcon } from '@phosphor-icons/react'
 import { SourcePill } from './SourcePill'
@@ -76,7 +77,7 @@ export function Decide({
       const home = zones.find(z => z.kind === 'home')
       const work = zones.find(z => z.kind === 'work')
       if (home && work && active) {
-        const mpg = Number(prefs.vehicle?.combinedMpg ?? prefs.mpg ?? 25)
+        const mpg = vehicleMpg(prefs.vehicle, prefs.mpg).value
         const opp = calculateArbitrage(home, work, prefs.gallons, mpg)
         setArbitrage(opp && opp.isBeneficial ? opp : null)
       }

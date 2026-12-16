@@ -1,10 +1,10 @@
+import { effectiveGarage } from '../../lib/prefs'
 import { CarIcon, PlusIcon } from '@phosphor-icons/react'
 import { useState } from 'react'
 import { Button } from '../../components/ui'
 import { useI18n } from '../../i18n'
 import type { Prefs, SavedVehicle } from '../../lib/prefs'
 import { useVehicleIdentity } from '../../lib/vehicleIdentity'
-import { validIdentity } from '../../lib/identity'
 import { getVehicleColorPresets } from '../../lib/vehicleStyle'
 import { fetchDynamicVehiclePhoto } from '../../lib/dynamicVehiclePhoto'
 import { compressImageFile } from '../../lib/imageCompression'
@@ -19,18 +19,13 @@ interface GarageSectionProps {
 
 export function GarageSection({ prefs, update }: GarageSectionProps) {
   const { t } = useI18n()
-  const { identity, setVehicleIdentity, storageStatus } = useVehicleIdentity()
+  const { setVehicleIdentity, storageStatus } = useVehicleIdentity()
   const [showAddModal, setShowAddModal] = useState(false)
   const [deletingId, setDeletingId] = useState<number | null>(null)
   const [isSearchingPhoto, setIsSearchingPhoto] = useState<number | null>(null)
 
   // Ensure garage list has at least prefs.vehicle if garage is empty
-  const garageList: SavedVehicle[] =
-    prefs.garage && prefs.garage.length > 0
-      ? prefs.garage
-      : prefs.vehicle
-        ? [prefs.vehicle]
-        : []
+  const garageList = effectiveGarage(prefs)
 
   const activeId = prefs.vehicle?.id ?? null
 
@@ -71,9 +66,6 @@ export function GarageSection({ prefs, update }: GarageSectionProps) {
       mpg: carWithColor.combinedMpg,
     })
 
-    if (identity && validIdentity(identity)) {
-      setVehicleIdentity(carWithColor.id, identity)
-    }
 
     setShowAddModal(false)
   }
@@ -89,6 +81,7 @@ export function GarageSection({ prefs, update }: GarageSectionProps) {
       fuelType: nextActive ? nextActive.fuelType : prefs.fuelType,
       mpg: nextActive ? nextActive.combinedMpg : prefs.mpg,
     })
+    setVehicleIdentity(carId, null)
     setDeletingId(null)
   }
 
