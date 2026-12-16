@@ -197,7 +197,7 @@ Standard gate per package: `npm run preflight` and `npm run docs:check`; plus th
 | V2-05 | Search workflow, trips, recommendation, recompute rules | 03, 04b | locally verified |
 | V2-06 | Vehicles, parts, alerts modules; signing-key rotation | 02 | locally verified |
 | V2-07 | Foreground reservation and worker scheduling | 04b, 00b | locally verified, host limits open |
-| V2-08 | Frontend layers and state ownership | 00 | in progress |
+| V2-08 | Frontend layers and state ownership | 00 | locally verified |
 | V2-09 | Performance verification | 05, 07, 08 | todo |
 | V2-10 | Extensibility proofs | 05, 06, 08 | todo |
 | V2-11 | Legacy removal and doc adoption | all | todo |
@@ -220,7 +220,7 @@ Standard gate per package: `npm run preflight` and `npm run docs:check`; plus th
 
 **V2-07** — Follow the single-process policy in runtime.md §3. Reserve foreground capacity within one pool, bound background work, verify shutdown and test database coordination across a process crash. Measure contention, event-loop lag and memory. Deployment topology stays unchanged.
 
-**V2-08** — frontend.md §2–§5 in small commits (one slice per commit). Done when: frontend.md §6 acceptance passes.
+**V2-08** — frontend.md §2–§5 in small commits (one slice per commit). Done when: frontend.md §7 acceptance passes.
 
 **V2-09** — Profile against 00/00b under identical workload; fix measured bottlenecks only. Done when: §5.2 targets met or justified.
 
@@ -286,4 +286,6 @@ Any agent (Claude, Codex, Cursor, Antigravity) MAY resume from this file and its
 - For repeatable contention checks, add `--contention-only --runs 60` to the V2-00b command, then repeat with `--overlap`. Warm and busy measurements alternate order within adjacent pairs. The second run starts each busy search during a simulated Maps response delay. The collector must complete every batch.
 - Local 60-pair P95 results in ms. Simultaneous start 24.10 idle → 25.31 busy (+5.0%), collector 86.00. Already fetching 20.08 → 21.39 (+6.5%), collector 57.20. Both had zero foreground provider calls. Peak warm checkouts were two foreground and one background. Four concurrent different-area searches can use all ten. Keep the pool maximum at ten.
 - Busy loop lag P95 at a 5 ms sampling interval was 0.83 and 0.46 ms respectively. Benchmark process peak RSS was 99.86 and 100.03 MiB. These are synthetic service measurements without a browser or HTTP server. §5.2 specifies no numerical memory or loop-lag thresholds. Production memory, tail latency and the absolute warm target vs 17.71 ms remain open for V2-09.
-- V2-08a started with IndexedDB upgrades and v1 backup validation. Garage fallback, keyed identities, mileage basis, stale-response sequencing and backend freshness labels are in place. Next enforce layer boundaries.
+- V2-08a started with IndexedDB upgrades and v1 backup validation. Garage fallback, keyed identities, mileage basis, stale-response sequencing and backend freshness labels are in place. The production graph now enforces downward imports and public slice entry points. A temporary negative fixture rejected a peer type import, an upward dynamic import and a private re-export. Search tests cover cancelled jobs and price-only reacquisition.
+- V2-08 local verification included 248 frontend tests, 16 gateway tests, 34 backend golden/boundary tests, architecture, typecheck, lint (three existing effect warnings) and a production build. Headless Chrome with demo search and an empty garage displayed Fuel, Parts and My at 375 and 1280 px without horizontal overflow. No live services or physical devices were used.
+- Node gzip of route entry JS measured Decide 22,953 B and My 20,995 B, below 24,958 and 26,024 B respectively. These exclude shared and deferred dependencies. All JS combined measured 313,995 B vs 305,620 B (+2.7%). V2-09 should compare actual cold and repeat transfers and time to first usable results. V2-10 retains the feature extension proof.

@@ -1,12 +1,12 @@
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { openDatabase, reloadStorage } from './index'
-import { loadFuelAssistant } from '../../lib/fuelAssistant'
-import { loadLifeZones } from '../../lib/lifeZones'
-import { loadFavorites } from '../../lib/favorites'
-import { readOfflinePack } from '../../lib/offlineStations'
-import { getLocalProfile } from '../../lib/localProfile'
-import { isAlertWatched } from '../../lib/smartAlerts'
+import { loadFuelAssistant } from '../../entities/refuel/fuelAssistant'
+import { loadLifeZones } from '../../entities/life-zones/lifeZones'
+import { loadFavorites } from '../../entities/favorites/favorites'
+import { readOfflinePack } from '../../entities/offline/offlineStations'
+import { getLocalProfile } from '../../features/backup/localProfile'
+import { isAlertWatched } from '../../entities/alerts/smartAlerts'
 
 beforeEach(() => vi.stubGlobal('indexedDB', new IDBFactory()))
 afterEach(() => vi.unstubAllGlobals())

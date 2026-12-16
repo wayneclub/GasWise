@@ -3,7 +3,7 @@
 <h1>瀏覽器原生加密驗證</h1><p>僅使用合成測試資料，不呼叫任何車輛資料服務。</p>
 <button id="save">保存合成資料</button><button id="check">檢查加密與恢復</button><button id="clear">清除測試資料</button><pre id="result">等待測試</pre>
 <script type="module">
-import {saveIdentity,loadIdentity} from '/src/lib/identityVault.ts';
+import {saveIdentity,loadIdentity} from '/src/entities/vehicle/identityVault.ts';
 const sample={kind:'vin',value:{vin:'A'.repeat(17)}};
 async function record(){return new Promise((resolve,reject)=>{const r=indexedDB.open('gaswise-private-v1',1);r.onsuccess=()=>{const db=r.result,t=db.transaction('vault'),g=t.objectStore('vault').get('vehicle');g.onsuccess=()=>{db.close();resolve(g.result)};g.onerror=reject};r.onerror=reject})}
 const show=text=>document.querySelector('#result').textContent=text;

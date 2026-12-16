@@ -1,16 +1,16 @@
-import { effectiveGarage } from './lib/prefs'
-import { AsyncPanel } from './components/AsyncPanel'
+import { effectiveGarage } from './entities/profile'
+import { AsyncPanel } from './shared/ui'
 import { BellIcon, CheckCircleIcon, GasPumpIcon, GearSixIcon, UserIcon, WrenchIcon } from '@phosphor-icons/react'
 import { lazy, useEffect, useState } from 'react'
-import { LanguagePicker } from './components/LanguagePicker'
-import { PreferencesForm } from './features/setup/PreferencesForm'
-import { useI18n } from './i18n'
-import { onRefuelRecorded } from './lib/fuelAssistant'
-import type { Prefs } from './lib/prefs'
+import { LanguagePicker } from './shared/ui'
+import { PreferencesForm } from './pages/setup'
+import { useI18n } from './shared/ui'
+import { onRefuelRecorded } from './entities/refuel'
+import type { Prefs } from './entities/profile'
 
-const Decide = lazy(() => import('./features/decide/Decide').then(m => ({ default: m.Decide })))
-const Parts = lazy(() => import('./features/parts/Parts').then(m => ({ default: m.Parts })))
-const MyPage = lazy(() => import('./features/my/MyPage').then(m => ({ default: m.MyPage })))
+const Decide = lazy(() => import('./pages/decide').then(m => ({ default: m.Decide })))
+const Parts = lazy(() => import('./pages/parts').then(m => ({ default: m.Parts })))
+const MyPage = lazy(() => import('./pages/my').then(m => ({ default: m.MyPage })))
 
 export function ServiceTabs({ prefs, update, replace }: { prefs: Prefs; update: (change: Partial<Prefs>) => void; replace: (prefs: Prefs) => void }) {
   const { t } = useI18n()

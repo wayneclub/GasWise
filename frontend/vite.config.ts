@@ -50,7 +50,7 @@ export default defineConfig(({ mode }) => {
             if (id.includes('node_modules/react') || id.includes('node_modules/react-dom')) {
               return 'vendor-react'
             }
-            if (id.includes('/src/i18n/')) {
+            if (id.includes('/src/shared/ui/i18n/')) {
               for (const lang of ['es', 'ja', 'ko', 'zh-TW', 'zh-CN']) {
                 if (id.includes(`/i18n/${lang}.ts`)) {
                   return `i18n-${lang}`

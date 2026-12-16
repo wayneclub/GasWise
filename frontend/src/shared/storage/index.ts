@@ -33,3 +33,4 @@ export function openDatabase(name: string, version: number, stores: Store[], err
     }
   })
 }
+export * from './persistence'

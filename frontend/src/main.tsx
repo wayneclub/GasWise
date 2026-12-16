@@ -2,7 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App'
-import { serviceWorkerUrl } from './lib/serviceWorker'
+import { serviceWorkerUrl } from './shared/browser'
 
 if ('serviceWorker' in navigator) {
   const register = () => {

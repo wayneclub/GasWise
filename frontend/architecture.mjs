@@ -11,6 +11,19 @@ function files(dir) {
 }
 const graph = new Map()
 const violations = []
+const layers = ['app', 'pages', 'widgets', 'features', 'entities', 'shared']
+function slice(file) {
+  const parts = relative(source, file).split(sep)
+  return parts.length === 1 ? 'app' : parts.slice(0, 2).join('/')
+}
+function checkBoundary(file, target) {
+  const from = slice(file), to = slice(target)
+  if (from === to || from.startsWith('test/') || (from === 'shared/api' && to === 'api/schema.d.ts')) return
+  const rank = name => layers.indexOf(name.split('/')[0])
+  const edge = `${relative(root, file)} -> ${relative(root, target)}`
+  if (rank(from) < 0 || rank(from) >= rank(to)) violations.push(`Invalid layer dependency: ${edge}`)
+  if (target !== resolve(source, to, 'index.ts')) violations.push(`Private slice import: ${edge}`)
+}
 for (const file of files(source)) {
   const edges = new Set()
   const ast = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
@@ -19,7 +32,10 @@ for (const file of files(source)) {
     const requested = resolve(dirname(file), specifier)
     if (!requested.startsWith(root + sep)) violations.push(`${relative(root, file)} imports outside the frontend: ${specifier}`)
     const target = ts.resolveModuleName(specifier, file, { moduleResolution: ts.ModuleResolutionKind.Bundler, allowArbitraryExtensions: true }, ts.sys).resolvedModule?.resolvedFileName
-    if (target && target.startsWith(source + sep)) edges.add(target)
+    if (target && target.startsWith(source + sep)) {
+      checkBoundary(file, target)
+      edges.add(target)
+    }
   }
   function visit(node) {
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) add(node.moduleSpecifier.text)
@@ -43,4 +59,4 @@ for (const config of ['server.mjs', 'vite.config.ts']) {
   if (/\.\.\/backend(?:\/|['"])/.test(readFileSync(resolve(root, config), 'utf8'))) violations.push(`${config} reads the backend source/configuration tree`)
 }
 if (violations.length) { console.error(violations.join('\n')); process.exitCode = 1 }
-else console.log(`Architecture passed: ${graph.size} modules, no import cycles (including types), no backend source/config dependency.`)
+else console.log(`Architecture passed: ${graph.size} modules, layer boundaries and public exports verified, no import cycles (including types), no backend source/config dependency.`)

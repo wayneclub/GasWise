@@ -48,7 +48,7 @@ GasWise uses the browser Geolocation API once per search; there is no address lo
 
 There is no polling, background refresh or GPS-driven re-search. The signed snapshot lives only in memory (it expires after 10 minutes; a 409 shows a refresh prompt). `localStorage` holds only preferences.
 
-Priority maps to `time_value_per_hour`: Save money 0, Balanced 15, Save time 30 USD per hour. Confidence is derived client-side (`src/lib/recommend.ts`). Cautions are real gaps only: a price older than one day, unknown update time, disputed sources, unverified card/cash pricing, unconfirmed hours, or fewer than three comparable stations. A single source is neutral; agreement across sources and confirmed open hours show as positive signals. Anything below high relabels the pick "Best among verified prices".
+Priority maps to `time_value_per_hour`: Save money 0, Balanced 15, Save time 30 USD per hour. The headline uses backend decision status, freshness and quote quality (`src/entities/recommendation/recommend.ts`). Estimated routes, unknown payment or hours, stale or disputed prices and missing timestamps are cautions. Coverage counts describe how many stations have usable prices. A single source is neutral; agreement across sources and confirmed open hours show as positive signals. Anything below high relabels the pick "Best among verified prices".
 
 The headline card shows the compared total as fuel purchase plus the fuel burned driving to the station (round trip, or the detour on a route), then money and time against the opposite extreme (quickest or cheapest) with the implied hourly rate.
 

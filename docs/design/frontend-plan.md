@@ -31,6 +31,8 @@ The current frontend (`frontend/src/ServiceTabs.tsx`) ships three lazy-loaded ta
 | Gateway | Node HTTP gateway (`frontend/server.mjs`) | Injects `Authorization` server-side; enforces rate limits & gzip |
 
 - Money values are Decimal strings from the backend: format for display only, never recalculate in floating point; use `/v1/smart/rerank` for cost changes.
-- Keep `frontend/src/` free of circular imports and backend source imports (enforced by `frontend/architecture.mjs`).
+- Root app composition imports down through `pages`, `widgets`, `features`, `entities` and `shared`. Layers may be skipped. Import another slice through its public `index.ts` only. The architecture check rejects peer slices, upward imports, private paths and cycles including type-only edges. Only `shared/api` reads the generated schema.
+- Fuel defers comparison and nearby lists until a result exists. Station details load on open and My loads the history chart for saved stations. Each lazy panel has a local loading and retry boundary.
+- The headline uses backend decision status, freshness and comparison quality. Coverage counts describe incomplete results without a separate station-count threshold.
 - For visual design rules and Liquid Glass material boundaries, see [frontend-design.md](frontend-design.md).
 - For weak-network polling, compression, and offline shell caching, see [weak-network-performance.md](weak-network-performance.md).

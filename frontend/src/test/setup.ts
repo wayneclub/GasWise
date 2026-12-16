@@ -1,12 +1,12 @@
 import '@testing-library/jest-dom/vitest'
 import { cleanup, configure } from '@testing-library/react'
 import { afterEach, beforeEach } from 'vitest'
-import { registerCatalog } from '../i18n'
-import { es } from '../i18n/es'
-import { ja } from '../i18n/ja'
-import { ko } from '../i18n/ko'
-import { zhCN } from '../i18n/zh-CN'
-import { zhTW } from '../i18n/zh-TW'
+import { registerCatalog } from '../shared/ui/i18n/index'
+import { es } from '../shared/ui/i18n/es'
+import { ja } from '../shared/ui/i18n/ja'
+import { ko } from '../shared/ui/i18n/ko'
+import { zhCN } from '../shared/ui/i18n/zh-CN'
+import { zhTW } from '../shared/ui/i18n/zh-TW'
 
 registerCatalog('es', es)
 registerCatalog('ja', ja)

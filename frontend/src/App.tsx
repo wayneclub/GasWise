@@ -1,12 +1,12 @@
-import { AsyncPanel } from './components/AsyncPanel'
+import { AsyncPanel } from './shared/ui'
 import { lazy, useEffect, useState } from 'react'
-import { Setup } from './features/setup/Setup'
+import { Setup } from './pages/setup'
 import { reloadStorage } from './shared/storage'
-import { useBrowserLocale, useI18n } from './i18n'
-import { I18nProvider } from './i18n/I18nProvider'
-import { getLocalProfile } from './lib/localProfile'
-import { usePrefs } from './lib/prefs'
-import { VehicleIdentityContext, useEncryptedVehicleIdentity } from './lib/vehicleIdentity'
+import { useBrowserLocale, useI18n } from './shared/ui'
+import { I18nProvider } from './shared/ui'
+import { getLocalProfile } from './features/backup'
+import { usePrefs } from './entities/profile'
+import { VehicleIdentityContext, useEncryptedVehicleIdentity } from './entities/vehicle'
 
 const ServiceTabs = lazy(() => import('./ServiceTabs').then(m => ({ default: m.ServiceTabs })))
 
