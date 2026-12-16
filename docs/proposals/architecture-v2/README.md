@@ -198,7 +198,7 @@ Standard gate per package: `npm run preflight` and `npm run docs:check`; plus th
 | V2-06 | Vehicles, parts, alerts modules; signing-key rotation | 02 | locally verified |
 | V2-07 | Foreground reservation and worker scheduling | 04b, 00b | locally verified, host limits open |
 | V2-08 | Frontend layers and state ownership | 00 | locally verified |
-| V2-09 | Performance verification | 05, 07, 08 | todo |
+| V2-09 | Performance verification | 05, 07, 08 | local measurements complete, tail latency and live checks open |
 | V2-10 | Extensibility proofs | 05, 06, 08 | todo |
 | V2-11 | Legacy removal and doc adoption | all | todo |
 
@@ -254,7 +254,7 @@ Any agent (Claude, Codex, Cursor, Antigravity) MAY resume from this file and its
 ## Handover
 
 - Branch: `main`. Base commit: `5015bfa`. Latest V2 commit: see `git log -- docs/proposals/architecture-v2`.
-- Current state: **V2-00 through V2-04b complete, V2-05 through V2-07 locally verified with performance gates below**. Provider capability ports and runtime are wired.
+- Current state: **V2-00 through V2-04b complete, V2-05 through V2-08 locally verified, V2-09 measurements below**. Provider capability ports and runtime are wired.
 - V2-00 results:
   - Goldens: `backend/tests/golden/` (16 tests). Regenerate only for an intended change: `GASWISE_UPDATE_GOLDEN=1 uv run pytest tests/golden`. Smart goldens mask timestamps; domain goldens use a fixed clock. No fixture reaches decision `robust`.
   - Baseline: `cd backend && uv run python ../scripts/diagnostics/architecture_baseline.py --runs 50`.
@@ -288,4 +288,28 @@ Any agent (Claude, Codex, Cursor, Antigravity) MAY resume from this file and its
 - Busy loop lag P95 at a 5 ms sampling interval was 0.83 and 0.46 ms respectively. Benchmark process peak RSS was 99.86 and 100.03 MiB. These are synthetic service measurements without a browser or HTTP server. §5.2 specifies no numerical memory or loop-lag thresholds. Production memory, tail latency and the absolute warm target vs 17.71 ms remain open for V2-09.
 - V2-08a started with IndexedDB upgrades and v1 backup validation. Garage fallback, keyed identities, mileage basis, stale-response sequencing and backend freshness labels are in place. The production graph now enforces downward imports and public slice entry points. A temporary negative fixture rejected a peer type import, an upward dynamic import and a private re-export. Search tests cover cancelled jobs and price-only reacquisition.
 - V2-08 local verification included 248 frontend tests, 16 gateway tests, 34 backend golden/boundary tests, architecture, typecheck, lint (three existing effect warnings) and a production build. Headless Chrome with demo search and an empty garage displayed Fuel, Parts and My at 375 and 1280 px without horizontal overflow. No live services or physical devices were used.
-- Node gzip of route entry JS measured Decide 22,953 B and My 20,995 B, below 24,958 and 26,024 B respectively. These exclude shared and deferred dependencies. All JS combined measured 313,995 B vs 305,620 B (+2.7%). V2-09 should compare actual cold and repeat transfers and time to first usable results. V2-10 retains the feature extension proof.
+- Node gzip of route entry JS measured Decide 22,953 B and My 20,995 B, below 24,958 and 26,024 B respectively. These exclude shared and deferred dependencies. All JS combined measured 313,995 B vs 305,620 B (+2.7%). V2-10 retains the feature extension proof.
+
+### V2-09 local performance verification
+
+2026-12-15, Python 3.14.10, loopback PostgreSQL 16.14 on tmpfs, quote projection off. Used the V2-00/00b commands above with synthetic providers. Replayed `1d766c2` from an archive and measured `4582524` before optimizing. Service measurements exclude HTTP. The three post-change runs each use 20 batches per scenario. Values are individual P95s in ms, not pooled percentiles.
+
+| Scenario | 00b replay | Before grid change | After 1 | After 2 | After 3 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cold | 81.83 | 92.40 | 85.66 | 63.83 | 63.03 |
+| Partial | 54.07 | 59.40 | 43.29 | 41.77 | 37.96 |
+| Stale | 19.88 | 22.47 | 15.48 | 13.22 | 12.18 |
+| Warm | 17.54 | 23.34 | 18.35 | 11.93 | 33.88 |
+| Warm with collection | 22.86 | 23.23 | 15.48 | 11.71 | 34.97 |
+| Same area ×4 | 79.10 | 78.48 | 65.19 | 60.91 | 61.85 |
+| Different areas ×4 | 156.44 | 179.87 | 143.29 | 158.85 | 146.88 |
+| Timeout | 78.10 | 77.28 | 66.11 | 72.16 | 59.36 |
+| Refusal | 78.35 | 106.24 | 75.78 | 72.91 | 60.24 |
+| Rerank 200 | 36.12 | 33.85 | 50.47 | 33.26 | 53.39 |
+
+- Profiling 50 deterministic iterations identified redundant H3 work during concurrent cache reads. Lazy grid construction reduced distance calls from 106,116 to 3,606. Warm P95 fell from 5.53 to 3.66 ms. In a separate 60-pair alternating PostgreSQL comparison, only the Coverage implementation changed on one warmed service. P50 fell from 14.08 to 10.20 ms and P95 from 21.91 to 14.94 ms (−31.8%). Station IDs and prices matched every pair. Both used 10 SQL calls, 22 tuples per batch and zero provider calls.
+- Absolute warm P95 remains inconsistent against 17.71 ms. The third full run exceeded even the +5% fallback. SQL P95 ranged from 6.36 to 19.40 ms, checkout P95 from 0.14 to 0.22 ms and reads from 490 to 503 tuples per warm batch vs 543 on replay. Timed SQL includes event-loop scheduling. No evidence supports increasing pool capacity.
+- All simultaneous-start full runs stayed below +10% collection overhead. With 60 alternating pairs, 12.39 → 12.33 ms at simultaneous start. Three active-fetch runs (`--overlap`) showed +23.2%, +3.1%, +14.0%. Three additional instrumented runs showed +1.6%, −41.8%, +11.3%. In 170/180 instrumented samples the search finished before the simulated response arrived. This rules out that response's database writes for those samples only. Every collector completed. Repeat on a dedicated host before accepting the warm and contention gates.
+- Three stations, four cold loads and zero warm loads matched baseline. Different-area loads dropped from 16 to 13 per batch. Timeout and refusal retained two records without quotes from the failed source. Rerank stayed below 100 ms with zero SQL or provider calls. Goldens unchanged.
+- Headless Chrome slow 3G with the open demo, one paired run per mode. With service workers blocked (`frontend_network.py --repeat`), first pick 5.98 → 6.15 s, bytes at pick 262,604 → 249,387, after one second 262,604 → 259,698. Online reload 0.63 → 0.61 s and 14,364 → 14,487 B. Separate `--offline` run reloaded in 0.86 → 0.87 s. No hidden tab downloads or API shell entries. Entry gzip met the V2-08 gate. Smaller first transfers did not improve first-pick time.
+- Owner-run live traffic and production host verification remain open. No pre-change live sample exists for a paired comparison. V2-10 is independent of these measurements.

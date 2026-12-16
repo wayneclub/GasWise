@@ -5,6 +5,7 @@ Known stations missing from a response keep their cells eligible for resampling.
 """
 
 import math
+from functools import cached_property
 
 import h3
 
@@ -41,13 +42,21 @@ def grid_points(origin, radius):
 class Coverage:
     def __init__(self, origin, radius):
         self.origin, self.radius = origin, radius
-        self.points = grid_points(origin, radius)
         self.known = {}
         self.found = set()
         self.surveyed = []  # (centre, estimated sampled radius)
         self.tried = set()  # (lat, lng, query radius)
         self.query_radius = step_at_most(radius)
         self.last_wave = []  # (share of a page inside the radius, spilled) since the previous wave
+
+    @cached_property
+    def points(self):
+        return grid_points(self.origin, self.radius)
+
+    def _enclosed(self):
+        # A single sampled disk contains every grid centre by the triangle inequality.
+        return any(reach >= self.radius + distance_meters(self.origin, centre)
+                   for centre, reach in self.surveyed)
 
     def remember(self, stations):
         self.known = {row['place_id']: Point.model_validate(row['location']) for row in stations}
@@ -91,6 +100,8 @@ class Coverage:
             self.query_radius = wider[0] if wider else self.query_radius
         self.last_wave = []
         radius, batch = self.query_radius, []
+        if self.known.keys() <= self.found and self._enclosed():
+            return batch, radius
         points = sorted(self.points, key=lambda point: (
             -self.missing_near(point, min(radius, 1600)), distance_meters(self.origin, point))) if self.known else self.points
         for point in points:
@@ -104,6 +115,6 @@ class Coverage:
         return batch, radius
 
     def fraction(self):
-        if not self.points:
+        if self._enclosed() or not self.points:
             return 1.0
         return sum(self.covered(point) for point in self.points) / len(self.points)

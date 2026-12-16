@@ -49,7 +49,10 @@ History merges attributes and lacks the original DTO and expiry, so recovery is 
 
 Nearby searches use the same fixed H3 viewport centre and bucketed radius for GasBuddy,
 Maps whole-area searches and Waze. Maps expansion retains its H3 query centres,
-fixed radius ladder and partial-coverage evidence. Personal eligibility and
+fixed radius ladder and partial-coverage evidence. Build the sampling grid only
+when needed. If a sampled disk covers the search disk (centre separation plus
+search radius ≤ sampled radius), its survey fraction is already one. Known
+missing stations still trigger grid resampling. Personal eligibility and
 ranking are applied after source acquisition, with real visitor coordinates.
 A cache entry never proves coverage beyond what its original response proved.
 

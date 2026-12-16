@@ -62,6 +62,7 @@ class Delayed:
         self.failure = None
         self.calls = 0
         self.started = asyncio.Event()
+        self.waiting = 0
 
     def __getattr__(self, name):
         operation = getattr(self.provider, name)
@@ -69,7 +70,11 @@ class Delayed:
         async def run(*args, **kwargs):
             self.calls += 1
             self.started.set()
-            await asyncio.sleep(self.delay)
+            self.waiting += 1
+            try:
+                await asyncio.sleep(self.delay)
+            finally:
+                self.waiting -= 1
             if self.failure:
                 raise ProviderUnavailableError(self.failure)
             return await operation(*args, **kwargs)
@@ -139,6 +144,7 @@ async def benchmark(store, args):
         samples = []
         lag = []
         background_times = []
+        before_response = []
         admission = pool.admission
         peaks = [0, 0]
 
@@ -170,6 +176,10 @@ async def benchmark(store, args):
                     async with loop_lag(lag):
                         results = await operation()
                     elapsed = (perf_counter() - start) * 1000
+                if background and args.overlap and providers["maps_web"].waiting:
+                    # The collector has not received its fixture yet, so its write
+                    # cannot have delayed this foreground search.
+                    before_response.append(elapsed)
                 if background and not await job:
                     raise RuntimeError("Background collector did not complete a job")
             await asyncio.gather(*cache.tasks)
@@ -189,6 +199,12 @@ async def benchmark(store, args):
             "process_peak_rss_mib": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss /
                                           (1048576 if sys.platform == "darwin" else 1024), 2),
         }
+
+        if background and args.overlap:
+            output["scenarios"][name]["finished_during_provider_delay"] = {
+                "count": len(before_response),
+                "ms": stats(before_response) if before_response else None,
+            }
 
     async def scenario(name, operation, *, reset=None):
         async for result in batches(name, operation, reset=reset):

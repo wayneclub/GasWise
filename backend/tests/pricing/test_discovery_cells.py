@@ -117,3 +117,36 @@ def test_primary_h3_viewport_is_stable_for_nearby_points_and_covers_cell_boundar
     assert shared_viewport(moved,6000) == (centre,radius)
     cell = h3.latlng_to_cell(ORIGIN.lat,ORIGIN.lng,7)
     assert all(distance_meters(centre,Point(lat=lat,lng=lng))+6000 <= radius for lat,lng in h3.cell_to_boundary(cell))
+
+
+def test_enclosing_survey_skips_grid_but_still_resamples_missing_stations(monkeypatch):
+    from gaswise.domain.pricing import cells
+
+    original = cells.grid_points
+    calls = []
+
+    def tracked(origin, radius):
+        calls.append(radius)
+        return original(origin, radius)
+
+    monkeypatch.setattr(cells, "grid_points", tracked)
+    coverage = Coverage(ORIGIN, 2000)
+    offset = Point(lat=ORIGIN.lat + 0.001, lng=ORIGIN.lng)
+    coverage.record(offset, 2200, 2, 2, None, 20)
+    assert coverage.fraction() == 1
+    assert coverage.wave(1)[0] == []
+    assert calls == []
+
+    coverage.remember([{"place_id": "missing", "location": ORIGIN}])
+    assert coverage.wave(1)[0]
+    assert calls == [2000]
+    coverage.observed(["missing"])
+    assert coverage.wave(1)[0] == []
+
+
+def test_offset_survey_with_uncovered_edge_keeps_grid_estimate():
+    coverage = Coverage(ORIGIN, 2000)
+    offset = Point(lat=ORIGIN.lat + 0.01, lng=ORIGIN.lng)
+    coverage.record(offset, 2000, 1, 1, None, 20)
+    assert 0 < coverage.fraction() < 1
+    assert coverage.wave(1)[0]

@@ -31,6 +31,11 @@ def open_demo_app():
     return create_app(settings=settings, provider=OpenDemo())
 
 
+def hidden_chunks(requests):
+    # Vite names directory entry chunks after the slice, not its React component.
+    return [r["path"] for r in requests if Path(r["path"]).name.lower().startswith(("my-", "mypage-", "parts-"))]
+
+
 async def run(args):
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(channel="chrome", headless=True)
@@ -56,11 +61,24 @@ async def run(args):
             await page.goto(args.url, wait_until="domcontentloaded", timeout=60000)
             await page.locator("#hero-pick").wait_for(timeout=60000)
             ready = round(monotonic() - started, 2)
+            hero_bytes = sum(sizes.values())
             await page.wait_for_timeout(1000)
             report = {"readySeconds": ready, "bytesAtReady": sum(sizes.values()), "requests": [
                 {**request, "bytes": sizes.get(request["id"], 0)} for request in requests
             ]}
-            report["hiddenChunks"] = [r["path"] for r in requests if any(name in r["path"] for name in ["MyPage-", "Parts-"])]
+            # Preserve the historical one-second settle window for baseline comparisons.
+            report["bytesAtHero"] = hero_bytes
+            report["hiddenChunks"] = hidden_chunks(requests)
+            if args.repeat:
+                requests.clear()
+                sizes.clear()
+                started = monotonic()
+                await page.reload(wait_until="domcontentloaded", timeout=60000)
+                await page.locator("#hero-pick").wait_for(timeout=60000)
+                report["repeatReadySeconds"] = round(monotonic() - started, 2)
+                await page.wait_for_timeout(1000)
+                report["repeatEncodedBytes"] = sum(sizes.values())
+                report["hiddenChunks"].extend(hidden_chunks(requests))
             if args.offline:
                 await page.wait_for_function("navigator.serviceWorker.controller !== null", timeout=15000)
                 await page.wait_for_function("""async () => {
@@ -96,6 +114,7 @@ async def run(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:4173")
+    parser.add_argument("--repeat", action="store_true", help="measure a second online load before going offline")
     parser.add_argument("--offline", action="store_true", help="also verify a same-tab offline reload")
     parser.add_argument("--output", type=Path)
     parser.add_argument("--max-ready-seconds", type=float)
