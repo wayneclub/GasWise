@@ -2161,6 +2161,11 @@ export interface components {
              */
             calculate_routes: boolean;
             /**
+             * Discover Along Route
+             * @default false
+             */
+            discover_along_route: boolean;
+            /**
              * Estimate Unrouted Routes
              * @default false
              */

@@ -5501,6 +5501,11 @@
             "title": "Calculate Routes",
             "default": false
           },
+          "discover_along_route": {
+            "type": "boolean",
+            "title": "Discover Along Route",
+            "default": false
+          },
           "estimate_unrouted_routes": {
             "type": "boolean",
             "title": "Estimate Unrouted Routes",
