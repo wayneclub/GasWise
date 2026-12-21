@@ -9,9 +9,9 @@ from gaswise.app.settings import Settings
 from gaswise.contracts.vehicles import VinRequest
 from gaswise.domain.ports import ProviderError
 from gaswise.main import create_app
+from gaswise.modules.vehicles.application.vin_selection import VinSelector
 from gaswise.providers.vehicles.catalog import VehicleProvider
 from gaswise.providers.vehicles.vin import VinProvider, check_digit
-from gaswise.services.vehicles.vin_selection import VinSelector
 from tests.support.service import FixtureProvider
 from tests.support.vehicles import RECORD
 from tests.support.vin import (

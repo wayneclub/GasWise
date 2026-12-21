@@ -17,9 +17,9 @@ import httpx
 
 from gaswise.app.settings import Settings
 from gaswise.contracts.vehicles import VehicleResolveRequest
+from gaswise.modules.vehicles.application.selection import VehicleSelector, compact
 from gaswise.providers.storage.postgres import PostgresPricingCache
 from gaswise.providers.vehicles.catalog import VehicleProvider
-from gaswise.services.vehicles.selection import VehicleSelector, compact
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_FIXTURE = ROOT / "backend/tests/fixtures/us_popular_vehicles_2025.json"

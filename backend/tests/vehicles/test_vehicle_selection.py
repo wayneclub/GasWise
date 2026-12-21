@@ -10,10 +10,10 @@ from gaswise.contracts.search import Search
 from gaswise.contracts.smart import SmartSearch
 from gaswise.contracts.vehicles import VehicleResolveRequest
 from gaswise.main import create_app
+from gaswise.modules.vehicles.application.selection import VehicleSelector
 from gaswise.providers.vehicles.catalog import VehicleProvider
 from gaswise.services.pricing.search import SearchService
 from gaswise.services.pricing.smart import SmartService
-from gaswise.services.vehicles.selection import VehicleSelector
 from tests.support.service import FixtureProvider
 from tests.support.vehicles import RECORD
 

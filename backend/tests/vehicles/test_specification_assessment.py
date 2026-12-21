@@ -5,10 +5,10 @@ from fastapi.testclient import TestClient
 from gaswise.app.settings import Settings
 from gaswise.contracts.search import Search
 from gaswise.domain.ports import ProviderError
-from gaswise.domain.vehicles.fuel_policy import resolve_fuel_query
-from gaswise.domain.vehicles.requirements import manufacturer_fuel_requirement
-from gaswise.domain.vehicles.specification_assessment import combine_specifications
 from gaswise.main import create_app
+from gaswise.modules.vehicles.domain.fuel_policy import resolve_fuel_query
+from gaswise.modules.vehicles.domain.requirements import manufacturer_fuel_requirement
+from gaswise.modules.vehicles.domain.specification_assessment import combine_specifications
 from gaswise.providers.vehicles.catalog import VehicleProvider
 from gaswise.providers.vehicles.specifications import SpecificationProvider, parse_specs
 from gaswise.services.pricing.search import SearchService

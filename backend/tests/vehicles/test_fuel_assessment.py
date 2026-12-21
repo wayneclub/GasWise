@@ -4,10 +4,10 @@ from pydantic import ValidationError
 
 from gaswise.contracts.vehicles import FuelAssessmentRequest, VehicleMenu
 from gaswise.domain.ports import ProviderError
-from gaswise.domain.vehicles.requirements import manufacturer_fuel_requirement
+from gaswise.modules.vehicles.application.fuel_assessment import assess_fuel
+from gaswise.modules.vehicles.domain.requirements import manufacturer_fuel_requirement
 from gaswise.providers.vehicles.hertz import HertzProvider
 from gaswise.providers.vehicles.vin import VinProvider
-from gaswise.services.vehicles.fuel_assessment import assess_fuel
 from tests.support.vehicle_requirements_2021 import PROFILES
 from tests.support.vin import DECODE, VIN
 

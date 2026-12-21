@@ -1,4 +1,7 @@
-from gaswise.services.vehicles.popular_cache import POPULAR_VEHICLE_IDS, warm_popular_vehicle_records
+from gaswise.modules.vehicles.application.popular_cache import (
+    POPULAR_VEHICLE_IDS,
+    warm_popular_vehicle_records,
+)
 
 
 async def test_market_validated_records_warm_concurrently_and_isolate_failures():

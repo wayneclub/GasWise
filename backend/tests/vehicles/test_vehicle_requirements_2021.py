@@ -3,8 +3,8 @@ import pytest
 
 from gaswise.contracts.common import Point
 from gaswise.contracts.search import Search
-from gaswise.domain.vehicles.fuel_policy import resolve_fuel_query
-from gaswise.domain.vehicles.requirements import manufacturer_fuel_requirement
+from gaswise.modules.vehicles.domain.fuel_policy import resolve_fuel_query
+from gaswise.modules.vehicles.domain.requirements import manufacturer_fuel_requirement
 from gaswise.providers.vehicles.catalog import VehicleProvider
 from gaswise.services.pricing.search import SearchService
 from tests.support.comparison import Prices, quote

@@ -3,7 +3,7 @@ import pytest
 
 from gaswise.contracts.common import Point
 from gaswise.contracts.search import Search
-from gaswise.domain.vehicles.fuel_policy import resolve_fuel_query
+from gaswise.modules.vehicles.domain.fuel_policy import resolve_fuel_query
 from gaswise.providers.vehicles.catalog import VehicleProvider
 from gaswise.services.pricing.search import SearchService
 from tests.support.comparison import Prices, quote, select
@@ -121,7 +121,7 @@ async def test_search_applies_vehicle_target_before_price_ranking():
     ],
 )
 async def test_manufacturer_rule_does_not_leak_to_unverified_configurations(changes):
-    from gaswise.domain.vehicles.requirements import manufacturer_fuel_requirement
+    from gaswise.modules.vehicles.domain.requirements import manufacturer_fuel_requirement
 
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(
