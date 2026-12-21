@@ -144,8 +144,7 @@ LEGACY_EXCEPTIONS = {
     *(("modules.recommendation.domain.fuel", target)
       for target in ("contracts.common.Route", "contracts.search.Search", "contracts.search.FuelModelInfo")),
     ("modules.trips.domain.route_estimates", "contracts.common.Route"),
-    *((f"domain.pricing.{name}", "modules.recommendation.public.queries")
-      for name in ("fuel", "ranking", "top_tier")),
+    ("domain.pricing.top_tier", "modules.recommendation.public.queries"),
     ("domain.pricing.route_estimates", "modules.trips.public.queries"),
     ("providers.storage.pricing", "modules.pricing.adapters.pricing.PricingRepository"),
     *(("providers.storage.inventory", f"modules.stations.adapters.inventory.{name}")
