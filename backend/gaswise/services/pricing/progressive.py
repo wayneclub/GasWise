@@ -102,12 +102,16 @@ class ProgressiveSearchManager:
     async def _run_search(self, job: dict, query: SmartSearch) -> None:
         try:
             async with self.slots:
-                if self.service is not None and getattr(self.service, "demo", None) is not None:
+                if self.service is not None and (
+                    getattr(self.service, "demo", None) is not None
+                    or (query.discover_along_route and query.trip_mode == "on_route"
+                        and getattr(self.service, "road_geometry", None) is not None)
+                ):
                     result = await self.service.search(query)
                     job.update(
                         status="complete",
                         revision=1,
-                        completed_sources=["synthetic"],
+                        completed_sources=[source.source for source in result.snapshot.source_statuses],
                         result=result,
                         updated_at=monotonic(),
                     )

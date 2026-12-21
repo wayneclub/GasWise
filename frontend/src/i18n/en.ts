@@ -1,6 +1,9 @@
 /** Source of truth for UI copy. Other locales must provide every key (type-checked). */
 export const en = {
   'coverage.user_excluded': "Excluded in your station preferences",
+  'corridor.sampled': "Checked {checked} areas along your route. Other stations may not be listed.",
+  'corridor.partial': "Checked {checked} of {planned} planned areas. Some stretches may not be covered.",
+  'corridor.originOnly': "Along-route search unavailable. Only stations near your starting point were searched.",
   'offline.download': "Download offline search",
   'offline.saving': "Saving…",
   'offline.saved': "Offline search saved for 24 hours.",

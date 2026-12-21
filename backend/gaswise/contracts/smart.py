@@ -4,7 +4,7 @@ from pydantic import AwareDatetime, Field, computed_field, field_validator
 
 from gaswise.contracts.common import Model, Point, Route, SourceStatus, Station
 from gaswise.contracts.search import RankOptions as RankOptions
-from gaswise.contracts.search import RegionalBenchmark, Search, SearchResult
+from gaswise.contracts.search import RegionalBenchmark, Search, SearchResult, WindowScreenedSearch
 from gaswise.contracts.sources import GasBuddyQuote, MapsWebStation
 from gaswise.contracts.vehicles import VehicleProfile
 from gaswise.domain.pricing.comparison import (
@@ -21,6 +21,7 @@ class SmartSearch(Search):
     gasbuddy_page_limit: int = Field(default=1, ge=1, le=5)
     station_lookup_limit: int = Field(default=0, ge=0, le=5)
     calculate_routes: bool = False
+    discover_along_route: bool = False
     estimate_unrouted_routes: bool = False
     route_limit: int = Field(default=5, ge=0, le=100)
     # Maximum Maps discovery requests: one whole-area request, then waves of nearest unproven points.
@@ -43,6 +44,13 @@ class SourceCacheStatus(Model):
     state: Literal["fresh", "stale"]
 
 
+class RouteDiscovery(Model):
+    scope: Literal["sampled_route", "near_origin_fallback"]
+    windows_planned: int = Field(default=0, ge=0, le=5)
+    windows_checked: int = Field(default=0, ge=0, le=5)
+    partial: bool = False
+
+
 class SmartSnapshot(Model):
     query: Search
     stations: list[Station] = Field(max_length=1000)
@@ -51,6 +59,7 @@ class SmartSnapshot(Model):
     estimate_unrouted_routes: bool = False
     acquisition_options: dict[str, int] = Field(default_factory=dict, max_length=4)
     routes_checked_at: AwareDatetime | None = None
+    route_discovery: RouteDiscovery | None = Field(default=None, exclude_if=lambda value: value is None)
     baseline: Route | None = None
     routes: list[SnapshotRoute] = Field(default_factory=list, max_length=100)
     collected_at: AwareDatetime
@@ -63,6 +72,13 @@ class SmartSnapshot(Model):
     inventory: list[MapsWebStation] = Field(default_factory=list, max_length=250)
     vehicle: VehicleProfile | None = None
     regional_averages: list[RegionalBenchmark] = Field(default_factory=list, max_length=200)
+
+
+    def pricing_query(self, query: Search | None = None) -> Search:
+        query = self.query if query is None else query
+        if self.route_discovery and self.route_discovery.scope == "sampled_route":
+            return WindowScreenedSearch.model_validate(query.model_dump())
+        return query
 
 
 class SearchCoverage(Model):
@@ -90,7 +106,7 @@ class SmartResult(Model):
     def coverage(self) -> SearchCoverage:
         from collections import Counter
 
-        query = self.snapshot.query
+        query = self.snapshot.pricing_query()
         now = self.ranking.generated_at if self.ranking else self.snapshot.collected_at
         groups = {}
         original_indices = {}

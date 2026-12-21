@@ -195,8 +195,17 @@ describe('service integration', () => {
     expect(drawer).not.toBeVisible()
   })
 
-  it('applies a validated destination to a fresh on-route search', async () => {
-    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(() => response(fixture))
+  it.each([
+    ['sampled_route', false, 'Checked 3 areas along your route. Other stations may not be listed.'],
+    ['sampled_route', true, 'Checked 3 of 5 planned areas. Some stretches may not be covered.'],
+    ['near_origin_fallback', false, 'Only stations near your starting point were searched.'],
+  ])('renders %s coverage (partial: %s) after applying a destination', async (scope, partial, message) => {
+    const trip = structuredClone(fixture)
+    Object.assign(trip.snapshot.query, { trip_mode: 'on_route', destination: { lat: 34.1, lng: -118.3 } })
+    Object.assign(trip.snapshot, { route_discovery: { scope, partial, windows_checked: 3, windows_planned: 5 } })
+    const fetch = vi.spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(() => response(fixture))
+      .mockImplementation(() => response(trip))
     render(<App />)
     await screen.findByRole('heading', { name: 'Chevron', level: 2 })
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
@@ -208,7 +217,12 @@ describe('service integration', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Destination longitude' }), { target: { value: '-118.3' } })
     fireEvent.click(screen.getByRole('button', { name: 'Apply trip' }))
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
-    expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toMatchObject({ trip_mode: 'on_route', destination: { lat: 34.1, lng: -118.3 } })
+    const nearby = JSON.parse(String(fetch.mock.calls[0][1]?.body))
+    expect(nearby).not.toHaveProperty('discover_along_route')
+    expect(JSON.parse(String(fetch.mock.calls[1][1]?.body))).toMatchObject({
+      trip_mode: 'on_route', discover_along_route: true, destination: { lat: 34.1, lng: -118.3 },
+    })
+    expect(await screen.findByText(message, { exact: false })).toBeInTheDocument()
     expect(JSON.parse(localStorage.getItem('gaswise.prefs.v1')!).destination).toBeNull()
   })
 

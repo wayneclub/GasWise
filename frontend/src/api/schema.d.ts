@@ -2275,6 +2275,29 @@ export interface components {
              */
             upstream_http_requests: number;
         };
+        /** RouteDiscovery */
+        RouteDiscovery: {
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "sampled_route" | "near_origin_fallback";
+            /**
+             * Windows Planned
+             * @default 0
+             */
+            windows_planned: number;
+            /**
+             * Windows Checked
+             * @default 0
+             */
+            windows_checked: number;
+            /**
+             * Partial
+             * @default false
+             */
+            partial: boolean;
+        };
         /** Search */
         "Search-Input": {
             /** Excluded Brands */
@@ -2822,6 +2845,11 @@ export interface components {
              */
             calculate_routes: boolean;
             /**
+             * Discover Along Route
+             * @default false
+             */
+            discover_along_route: boolean;
+            /**
              * Estimate Unrouted Routes
              * @default false
              */
@@ -2864,6 +2892,7 @@ export interface components {
             };
             /** Routes Checked At */
             routes_checked_at?: string | null;
+            route_discovery?: components["schemas"]["RouteDiscovery"] | null;
             baseline?: components["schemas"]["Route"] | null;
             /** Routes */
             routes?: components["schemas"]["SnapshotRoute"][];
@@ -2915,6 +2944,7 @@ export interface components {
             };
             /** Routes Checked At */
             routes_checked_at?: string | null;
+            route_discovery?: components["schemas"]["RouteDiscovery"] | null;
             baseline?: components["schemas"]["Route"] | null;
             /** Routes */
             routes?: components["schemas"]["SnapshotRoute"][];

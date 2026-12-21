@@ -1,6 +1,6 @@
 # Smart search without repeated provider calls
 
-> Status: current. Last updated: 2026-12-13.
+> Status: current. Last updated: 2026-12-21.
 
 Optional `vehicle_id` selects an EPA vehicle baseline without manual MPG or tank
 records. The server resolves the vehicle before price acquisition and signs it into
@@ -83,7 +83,33 @@ To select a different route shortlist, start a new transaction explicitly.
 This is best **among the routed shortlist**, not a global optimum. Candidate
 locations outside the origin-radius or failing initial eligibility are not routed.
 Later widening membership/freshness eligibility cannot add routes automatically.
-Full route-corridor discovery and traffic refresh are not implemented.
+Normal discovery searches near the origin. See [along-route sampling](#along-route-sampling)
+for the opt-in alternative.
+
+## Along-route sampling
+
+In the web trip settings, select **On my route**, enter a destination, and apply
+the trip. An on-route smart request with `calculate_routes:true` may set
+`discover_along_route:true`; plain nearby requests are unchanged. The same
+search and progressive job URLs accept this optional flag.
+
+Opt in on the server with `GASWISE_ROUTE_CORRIDOR_ENABLED=true`, an existing
+live router, and authorized official Google Routes credentials
+(`GASWISE_GOOGLE_ROUTES_ENABLED=true`). The default is off. Geometry is fetched
+once per search and never returned to the client. A search uses at most five
+route windows; each window uses the selected radius, one existing discovery
+pass, and no extra details or GasBuddy pages. Results are deduplicated before
+routing up to five stations; estimated detours are not shown for this mode.
+The provider operation count for the baseline request is `route_geometry`.
+
+Signed snapshots report `route_discovery.scope` as `sampled_route` with windows
+checked/planned and a partial-coverage flag, or `near_origin_fallback` when the
+required geometry is unavailable. Those with no opt-in keep the prior contract
+and origin-radius behavior. Sampled windows are not a complete inventory;
+a long route or a failed window can leave gaps. Scope and ranked stops remain
+stable during no-acquisition reranking, unless changed eligibility excludes
+a station. The website does not auto-refresh route samples; a manual refresh
+can rerun discovery.
 
 ## Recalculate without any provider calls
 

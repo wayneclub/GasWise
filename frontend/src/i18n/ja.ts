@@ -2,6 +2,9 @@ import type { MessageKey } from './en'
 
 export const ja: Record<MessageKey, string> = {
   'coverage.user_excluded': "給油所の設定で除外済み",
+  'corridor.sampled': "ルート沿いの{checked}エリアを検索しました。すべての給油所を網羅しているわけではありません。",
+  'corridor.partial': "予定した{planned}エリアのうち{checked}エリアを検索しました。一部の区間は対象外の場合があります。",
+  'corridor.originOnly': "ルート沿いの検索ができなかったため、出発地点の周辺のみ検索しました。",
   'offline.download': "オフライン検索を保存",
   'offline.saving': "保存中…",
   'offline.saved': "検索データを24時間保存しました。",

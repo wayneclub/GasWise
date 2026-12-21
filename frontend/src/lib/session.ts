@@ -55,7 +55,7 @@ export function searchBody(prefs: Prefs, origin: Origin): SmartSearchBody {
     station_lookup_limit: 5,
     maps_detail_limit: 5,
     trip_mode: prefs.tripMode,
-    ...(prefs.tripMode === 'on_route' && prefs.destination ? { destination: prefs.destination } : {}),
+    ...(prefs.tripMode === 'on_route' && prefs.destination ? { destination: prefs.destination, discover_along_route: true } : {}),
     ...(prefs.vehicle
       ? { vehicle_id: prefs.vehicle.id }
       : { fuel_type: effectiveFuel(prefs), mpg: prefs.mpg }),
@@ -246,9 +246,9 @@ export function useFuelSession(prefs: Prefs, active = true) {
       setPhase('ready')
       const enhance = async () => {
         // Optional enrichment transfers another full snapshot. Keep it user-initiated on slow/data-saving links.
-        if (constrainedConnection()) return
+        if (constrainedConnection() || next.snapshot.route_discovery?.scope === 'sampled_route') return
         let latest = next
-        const coldOnePageSearch = !canRefreshPrices && next.snapshot.acquisition_options?.gasbuddy_page_limit === 1
+        const coldOnePageSearch = !canRefreshPrices && !next.snapshot.route_discovery && next.snapshot.acquisition_options?.gasbuddy_page_limit === 1
         if (coldOnePageSearch) {
           try {
             latest = await api.search({
@@ -442,7 +442,7 @@ export function useFuelSession(prefs: Prefs, active = true) {
   }, [])
 
   useEffect(() => {
-    if (!active || !origin || !result || phase !== 'ready') return
+    if (!active || !origin || !result || result.snapshot.route_discovery || phase !== 'ready') return
     const check = () => {
       if (document.visibilityState !== 'visible' || navigator.onLine === false || refreshing || reranking) return
       if (needsRecoveryCheck.current || Date.now() - lastCheck.current >= Math.max(retryDelay.current, constrainedConnection() ? 300000 : 120000)) {
@@ -461,6 +461,7 @@ export function useFuelSession(prefs: Prefs, active = true) {
     if (
       !active ||
       originKind !== 'device' ||
+      result?.snapshot.route_discovery ||
       !origin ||
       phase !== 'ready' ||
       typeof navigator === 'undefined' ||
@@ -501,7 +502,7 @@ export function useFuelSession(prefs: Prefs, active = true) {
         navigator.geolocation.clearWatch(watchId)
       }
     }
-  }, [active, originKind, origin, phase, refreshing, reranking, search])
+  }, [active, originKind, origin, phase, refreshing, reranking, result?.snapshot.route_discovery, search])
 
   useEffect(() => () => {
     locationRequest.current++

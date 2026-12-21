@@ -300,6 +300,11 @@ async def build_services(settings: Settings, overrides: ProviderOverrides):
             top_tier=top_tier,
             aaa=aaa,
             shared_cache=shared_cache,
+            road_geometry=(
+                google_prices.road_geometry
+                if settings.route_corridor_enabled and settings.google_routes_enabled
+                and google_prices is not None and settings.mode != "demo" else None
+            ),
         )
         stack.push_async_callback(smart.close)
 

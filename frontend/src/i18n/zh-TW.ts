@@ -2,6 +2,9 @@ import type { MessageKey } from './en'
 
 export const zhTW: Record<MessageKey, string> = {
   'coverage.user_excluded': "已在加油站偏好中排除",
+  'corridor.sampled': "已搜尋沿途 {checked} 個區域，不一定涵蓋所有加油站。",
+  'corridor.partial': "沿途預計搜尋 {planned} 個區域，已查 {checked} 個；部分路段可能未涵蓋。",
+  'corridor.originOnly': "目前無法沿路找站，這次只搜尋了出發點附近的加油站。",
   'offline.download': "下載離線搜尋",
   'offline.saving': "儲存中…",
   'offline.saved': "已儲存離線搜尋資料，可保留 24 小時。",

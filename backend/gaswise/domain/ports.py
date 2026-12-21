@@ -82,6 +82,16 @@ class PriceSource(Protocol):
     async def stations(self, query: Search) -> list[Station]: ...
 
 
+class RouteGeometryUnavailable(ProviderError):
+    """No validated driving geometry is available."""
+
+
+@dataclass(frozen=True)
+class RoadGeometry:
+    baseline: Route
+    points: tuple[Point, ...]
+
+
 class Router(Protocol):
     async def route(self, origin: Point, destination: Point, via: Point | None = None) -> Route: ...
 

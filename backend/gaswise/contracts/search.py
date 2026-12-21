@@ -1,6 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any, ClassVar, Literal
 
 from pydantic import Field, model_validator
 
@@ -52,6 +52,8 @@ class RankOptions(Model):
 
 
 class Search(RankOptions):
+    # Only internal queries with pre-screened spatial coverage may override this.
+    require_origin_radius: ClassVar[bool] = True
     # Explicit comparisons bypass only the discovery radius, never price or eligibility checks.
     comparison_station_ids: list[str] = Field(default_factory=list, max_length=5)
     origin: Point
@@ -76,6 +78,12 @@ class Search(RankOptions):
         if self.strategy == "on_my_route" and self.trip_mode != "on_route":
             raise ValueError("on_my_route requires trip_mode=on_route")
         return self
+
+
+class WindowScreenedSearch(Search):
+    """Internal-only search over candidates spatially screened before ranking."""
+
+    require_origin_radius: ClassVar[bool] = False
 
 
 class RegionalBenchmark(Model):

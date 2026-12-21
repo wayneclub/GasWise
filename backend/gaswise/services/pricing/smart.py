@@ -8,6 +8,7 @@ from time import perf_counter
 from gaswise.contracts.common import Route
 from gaswise.contracts.search import Search
 from gaswise.contracts.smart import (
+    RouteDiscovery,
     SmartResult,
     SmartSearch,
     SmartSnapshot,
@@ -30,6 +31,7 @@ from gaswise.domain.pricing.payment import snapshot_history
 from gaswise.domain.pricing.route_estimates import estimate_route
 from gaswise.domain.pricing.top_tier import tag_top_tier
 from gaswise.domain.vehicles.fuel_policy import check_vehicle_fuel, resolve_fuel_query
+from gaswise.services.pricing.corridor import MAX_ROUTED_POINTS, discover_web_corridor, validated_geometry
 from gaswise.services.pricing.discovery import acquire
 from gaswise.services.pricing.progressive import ProgressiveSearchManager
 from gaswise.services.pricing.regional import address_region, benchmarks, match_benchmark
@@ -82,6 +84,7 @@ class SmartService:
         top_tier=None,
         aaa=None,
         shared_cache=None,
+        road_geometry=None,
     ):
         self.secret, self.mode = secret, mode
         self.gasbuddy, self.google, self.router, self.demo = gasbuddy, google, router, demo
@@ -90,6 +93,7 @@ class SmartService:
         self.vehicles = vehicles
         self.top_tier = top_tier
         self.aaa = aaa
+        self.road_geometry = road_geometry
         self.base_collection = None
         self.gate = SourceGate(shared_cache)
         self.signer = SnapshotSigner(secret)
@@ -142,7 +146,7 @@ class SmartService:
             # Fail before collecting any price or Places data.
             raise SmartRoutingNotConfiguredError()
         search = Search.model_validate(
-            query.model_dump(exclude={"estimate_unrouted_routes", "calculate_routes", "route_limit", "maps_detail_limit", "discovery_tiles", "force_refresh", "gasbuddy_page_limit", "station_lookup_limit"})
+            query.model_dump(exclude={"estimate_unrouted_routes", "calculate_routes", "discover_along_route", "route_limit", "maps_detail_limit", "discovery_tiles", "force_refresh", "gasbuddy_page_limit", "station_lookup_limit"})
         )
         vehicle = vehicle_override
         if search.vehicle_id is not None and vehicle is None:
@@ -156,7 +160,30 @@ class SmartService:
         c = Collection(search=search, calls=calls)
         if vehicle and vehicle.fuel_recommendation:
             c.warnings.extend(vehicle.fuel_recommendation.assessment_warnings)
-        if self.demo is not None:
+        geometry = None
+        route_discovery = None
+        corridor_requested = (
+            query.discover_along_route and query.calculate_routes
+            and search.trip_mode == "on_route"
+        )
+        if corridor_requested:
+            route_discovery = RouteDiscovery(scope="near_origin_fallback")
+            if self.road_geometry is not None and sources is None:
+                try:
+                    calls["route_geometry"] = 1
+                    geometry = await validated_geometry(search, self.road_geometry)
+                except ProviderError:
+                    c.warnings.append("Driving geometry unavailable; station discovery was limited to the start area.")
+        if geometry is not None:
+            prices, coverage = await discover_web_corridor(
+                search, geometry, self._window_source(calls, stage_timings)
+            )
+            c.stations, c.statuses = prices.stations, prices.statuses
+            route_discovery = RouteDiscovery(
+                scope="sampled_route", windows_planned=coverage.windows_planned,
+                windows_checked=coverage.windows_checked, partial=coverage.partial,
+            )
+        elif self.demo is not None:
             c.stations = await self.demo.stations(search.model_copy(update={"max_results": 10}))
             c.status("synthetic", quote_count=len(c.stations))
         else:
@@ -166,7 +193,9 @@ class SmartService:
         now = datetime.now(UTC)
         snapshot = SmartSnapshot(
             query=search,
-            estimate_unrouted_routes=query.estimate_unrouted_routes,
+            estimate_unrouted_routes=query.estimate_unrouted_routes and geometry is None,
+            route_discovery=route_discovery,
+            baseline=geometry.baseline if geometry is not None else None,
             acquisition_options={key: getattr(query, key) for key in ("gasbuddy_page_limit", "discovery_tiles", "maps_detail_limit", "station_lookup_limit")},
             stations=c.stations,
             source_statuses=c.statuses,
@@ -190,8 +219,12 @@ class SmartService:
                 stage_timings[name] = round((perf_counter() - started) * 1000, 1)
 
         if query.calculate_routes:
+            limit = (
+                min(query.route_limit or MAX_ROUTED_POINTS, MAX_ROUTED_POINTS) if geometry is not None
+                else min(query.route_limit, 20) if query.estimate_unrouted_routes else query.route_limit
+            )
             await asyncio.gather(
-                timed("routes", self.collect_routes(snapshot, min(query.route_limit, 20) if query.estimate_unrouted_routes else query.route_limit, calls)),
+                timed("routes", self.collect_routes(snapshot, limit, calls)),
                 timed("aaa_averages", self._regional_averages(snapshot, c)),
             )
         else:
@@ -207,6 +240,27 @@ class SmartService:
             "total": round((perf_counter() - started) * 1000, 1),
         }
         return SmartResult(snapshot=snapshot, signature=signature, ranking=ranking, cache_hits=calls.pop("_cache_hits", 0), upstream_calls=calls, timings_ms=timings_ms)
+
+    def _window_source(self, calls, timings):
+        service = self
+
+        class SmartWindowSource:
+            async def snapshot(self, window):
+                if service.demo is not None:
+                    stations = await service.demo.stations(window)
+                    window_collection = Collection(search=window, calls=calls)
+                    window_collection.status("synthetic", quote_count=len(stations))
+                    return PriceSnapshot(stations, window_collection.statuses)
+                window_query = SmartSearch(
+                    **window.model_dump(), discovery_tiles=1, maps_detail_limit=0,
+                    station_lookup_limit=0, gasbuddy_page_limit=1,
+                )
+                window_collection = Collection(search=window, calls=calls)
+                acquisitions = await acquire(service, window, window_query, timings, None)
+                await merge_sources(service, acquisitions, window_collection, window_query, None)
+                return PriceSnapshot(window_collection.stations, window_collection.statuses)
+
+        return SmartWindowSource()
 
     async def _vehicle(self, vehicle_id):
         if self.vehicles is None:
@@ -247,7 +301,9 @@ class SmartService:
             snapshot.regional_averages.extend(benchmarks(data, c.search.fuel_type))
 
     async def collect_routes(self, snapshot, route_limit, calls):
-        search = snapshot.query
+        search = snapshot.pricing_query()
+        if snapshot.route_discovery and snapshot.route_discovery.scope == "sampled_route":
+            route_limit = min(route_limit, MAX_ROUTED_POINTS)
         now = datetime.now(UTC)
         snapshot.routes_checked_at = snapshot.routes_checked_at or now
         router = self.demo or self.router
@@ -338,6 +394,10 @@ class SmartService:
         if request.options is not None:
             values.update(request.options.model_dump(exclude_unset=True))
         values.update(previous.acquisition_options)
+        if previous.route_discovery is not None:
+            values.update(calculate_routes=True, discover_along_route=True, estimate_unrouted_routes=True,
+                          route_limit=MAX_ROUTED_POINTS)
+            return await self.collect(SmartSearch.model_validate(values), previous.vehicle)
         values.update(calculate_routes=False, estimate_unrouted_routes=previous.estimate_unrouted_routes)
         # The signed vehicle configuration and precise trip stay fixed during price refresh.
         fresh = await self.collect(SmartSearch.model_validate(values), previous.vehicle)
@@ -402,7 +462,7 @@ class SmartService:
             raise SnapshotNoRoutesError()
         result = await SearchService(
             SnapshotProvider(snapshot), self.mode, vehicle_profile=snapshot.vehicle
-        ).search(query, result_limit=result_limit)
+        ).search(snapshot.pricing_query(query), result_limit=result_limit)
         result.source_statuses = snapshot.source_statuses
         for row in [*result.results, *(row for board in result.leaderboards.values() for row in board)]:
             row.regional_benchmark = match_benchmark(row.station, snapshot.regional_averages)

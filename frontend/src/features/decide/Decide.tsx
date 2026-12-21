@@ -181,6 +181,18 @@ export function Decide({
             </div>
           </section>
 
+          {result?.snapshot.route_discovery ? (
+            <p role="status" className={result.snapshot.route_discovery.scope === 'near_origin_fallback' || result.snapshot.route_discovery.partial
+              ? 'rounded-control bg-caution-soft px-4 py-3 text-sm text-caution'
+              : 'rounded-control bg-sunken px-4 py-3 text-sm text-muted'}>
+              {result.snapshot.route_discovery.scope === 'near_origin_fallback'
+                ? t('corridor.originOnly')
+                : t(result.snapshot.route_discovery.partial ? 'corridor.partial' : 'corridor.sampled', {
+                    checked: result.snapshot.route_discovery.windows_checked ?? 0,
+                    planned: result.snapshot.route_discovery.windows_planned ?? 0,
+                  })}
+            </p>
+          ) : null}
           {session.offline && result ? <p role="status" className="rounded-control bg-caution-soft px-4 py-3 text-sm text-caution">{t('cache.offline')}</p> : null}
           {session.expired ? (
             <div className="flex items-center justify-between gap-3 rounded-control bg-caution-soft px-4 py-3 text-[14px] text-caution">
@@ -236,7 +248,7 @@ export function Decide({
             <StationList key={(result.snapshot.query.comparison_station_ids ?? []).join('|')} comparisonIds={result.snapshot.query.comparison_station_ids} orderings={result.ranking?.comparison_orderings} rows={rows} navApp={prefs.navApp} tripMode={prefs.tripMode} />
             </div>
             <div className="flex min-w-0 flex-col gap-4 lg:col-span-2">
-            <NearbyStations prefs={prefs} allowUnknownPayment={prefs.allowUnknownPayment} onUnknownPayment={(value) => update({ allowUnknownPayment: value })} result={result} navApp={prefs.navApp} onExpandRoutes={() => void session.expandRoutes()} />
+            <NearbyStations prefs={prefs} allowUnknownPayment={prefs.allowUnknownPayment} onUnknownPayment={(value) => update({ allowUnknownPayment: value })} result={result} navApp={prefs.navApp} onExpandRoutes={result.snapshot.route_discovery?.scope === 'sampled_route' ? undefined : () => void session.expandRoutes()} />
             <footer className="px-1 text-[12px] leading-relaxed text-faint"><div className="mb-2 flex flex-wrap items-center gap-2">{result.snapshot.source_statuses.map(s=><SourcePill key={s.source} source={s.source} unavailable={s.status!=='ok'}/>)}<span>{age(result.snapshot.collected_at,t)}</span></div><details><summary className="cursor-pointer">{t('coverage.why')}</summary>
               <p>
                 {t('decide.sources', {

@@ -2,6 +2,9 @@ import type { MessageKey } from './en'
 
 export const ko: Record<MessageKey, string> = {
   'coverage.user_excluded': "주유소 설정에서 제외됨",
+  'corridor.sampled': "경로 주변 {checked}개 구역을 검색했습니다. 일부 주유소는 표시되지 않을 수 있습니다.",
+  'corridor.partial': "예정된 {planned}개 구역 중 {checked}개를 검색했습니다. 일부 구간은 포함되지 않을 수 있습니다.",
+  'corridor.originOnly': "경로를 따라 검색할 수 없어 출발지 주변 주유소만 검색했습니다.",
   'offline.download': "오프라인 검색 저장",
   'offline.saving': "저장 중…",
   'offline.saved': "검색 데이터를 24시간 동안 저장했습니다.",
