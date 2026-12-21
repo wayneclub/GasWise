@@ -10,6 +10,7 @@ backend/
 │   ├── main.py
 │   ├── modules/                # Ports, repositories, acquisition, recommendation, trips, vehicles, parts and alerts
 │   ├── workflows/              # Smart search orchestration and route evaluation
+│   ├── integrations/           # Agent price/route/MCP connector prototypes
 │   ├── infrastructure/         # Provider runtime, request/job metrics and SQL timing
 │   ├── shared/                 # Provider error classes
 │   ├── app/                    # Settings, dependency container, composition/lifecycle
