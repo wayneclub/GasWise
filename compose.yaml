@@ -9,6 +9,7 @@ services:
       GASWISE_API_TOKEN: ${GASWISE_API_TOKEN:?Set GASWISE_API_TOKEN in .env or the environment}
       GASWISE_MODE: ${GASWISE_MODE:-demo}
       GASWISE_TOP_TIER_REFRESH_ENABLED: ${GASWISE_TOP_TIER_REFRESH_ENABLED:-false}
+      GASWISE_ROUTE_CORRIDOR_ENABLED: ${GASWISE_ROUTE_CORRIDOR_ENABLED:-false}
     expose:
       - "8000"
     read_only: true

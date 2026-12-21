@@ -3,6 +3,9 @@ import type { MessageKey } from './en'
 export const es: Record<MessageKey, string> = {
   'storage.reload': "Recarga para volver a conectar el almacenamiento local.",
   'coverage.user_excluded': "Excluida en tus preferencias",
+  'corridor.sampled': "Se consultaron {checked} zonas de tu ruta. Es posible que falten estaciones.",
+  'corridor.partial': "Se consultaron {checked} de {planned} zonas previstas. Algunos tramos pueden quedar sin cubrir.",
+  'corridor.originOnly': "No se pudo buscar a lo largo de la ruta. Solo se buscaron estaciones cerca de la salida.",
   'offline.download': "Descargar búsqueda sin conexión",
   'offline.saving': "Guardando…",
   'offline.saved': "Búsqueda sin conexión guardada durante 24 horas.",

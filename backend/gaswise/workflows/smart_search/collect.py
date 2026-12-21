@@ -36,6 +36,7 @@ async def collect_search(
             exclude={
                 "estimate_unrouted_routes",
                 "calculate_routes",
+                "discover_along_route",
                 "route_limit",
                 "maps_detail_limit",
                 "discovery_tiles",
@@ -56,7 +57,9 @@ async def collect_search(
     now = datetime.now(UTC)
     snapshot = SmartSnapshot(
         query=search,
-        estimate_unrouted_routes=query.estimate_unrouted_routes,
+        estimate_unrouted_routes=query.estimate_unrouted_routes and getattr(c, "baseline", None) is None,
+        route_discovery=getattr(c, "route_discovery", None),
+        baseline=getattr(c, "baseline", None),
         acquisition_options={
             key: getattr(query, key)
             for key in ("gasbuddy_page_limit", "discovery_tiles", "maps_detail_limit", "station_lookup_limit")
@@ -88,7 +91,8 @@ async def collect_search(
                 "routes",
                 routes(
                     snapshot,
-                    min(query.route_limit, 20) if query.estimate_unrouted_routes else query.route_limit,
+                    getattr(c, "corridor_route_limit", None)
+                    or (min(query.route_limit, 20) if query.estimate_unrouted_routes else query.route_limit),
                     calls,
                 ),
             ),

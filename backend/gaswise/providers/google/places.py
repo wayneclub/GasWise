@@ -6,7 +6,7 @@ import httpx
 from gaswise.contracts.common import Point, Route, Station
 from gaswise.contracts.search import Search
 from gaswise.contracts.sources import GooglePriceSearch
-from gaswise.domain.ports import ProviderError
+from gaswise.domain.ports import ProviderError, RoadGeometry, RouteGeometryUnavailable
 
 DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
 
@@ -181,7 +181,7 @@ class GoogleProvider:
             raise ProviderError("upstream_invalid_response") from None
         return stations
 
-    async def route(self, origin: Point, destination: Point, via: Point | None = None) -> Route:
+    async def _route_payload(self, origin: Point, destination: Point, via: Point | None, *, geometry=False):
         def waypoint(point):
             return {"location": {"latLng": {"latitude": point.lat, "longitude": point.lng}}}
 
@@ -193,11 +193,15 @@ class GoogleProvider:
         }
         if via:
             body["intermediates"] = [waypoint(via)]
-        data = await self.request(
-            "https://routes.googleapis.com/directions/v2:computeRoutes",
-            body,
-            "routes.distanceMeters,routes.duration",
-        )
+        mask = "routes.distanceMeters,routes.duration"
+        if geometry:
+            body["polylineEncoding"] = "GEO_JSON_LINESTRING"
+            body["polylineQuality"] = "OVERVIEW"
+            mask += ",routes.polyline.geoJsonLinestring"
+        return await self.request("https://routes.googleapis.com/directions/v2:computeRoutes", body, mask)
+
+    @staticmethod
+    def _parse_route(data) -> Route:
         try:
             route = data["routes"][0]
             return Route(
@@ -207,6 +211,23 @@ class GoogleProvider:
             )
         except (KeyError, IndexError, ValueError, TypeError, AttributeError):
             raise ProviderError("route_unavailable") from None
+
+    async def route(self, origin: Point, destination: Point, via: Point | None = None) -> Route:
+        return self._parse_route(await self._route_payload(origin, destination, via))
+
+    async def road_geometry(self, origin: Point, destination: Point) -> RoadGeometry:
+        """Fetch baseline duration and provider road shape in a single authorized Routes request."""
+        data = await self._route_payload(origin, destination, None, geometry=True)
+        baseline = self._parse_route(data)
+        try:
+            line = data["routes"][0]["polyline"]["geoJsonLinestring"]
+            coords = line["coordinates"]
+            if line["type"] != "LineString" or not isinstance(coords, list) or not 2 <= len(coords) <= 20000:
+                raise ValueError("invalid route geometry")
+            points = tuple(Point(lat=lat, lng=lng) for lng, lat in coords)
+            return RoadGeometry(baseline, points)
+        except (KeyError, IndexError, ValueError, TypeError):
+            raise RouteGeometryUnavailable("route_geometry_unavailable") from None
 
     async def locate_station(self, quote):
         """Resolve an address, then verify street/number/city before cross-provider joining."""

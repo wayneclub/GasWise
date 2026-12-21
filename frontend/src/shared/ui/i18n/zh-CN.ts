@@ -3,6 +3,9 @@ import type { MessageKey } from './en'
 export const zhCN: Record<MessageKey, string> = {
   'storage.reload': "请重新加载以连接本地存储。",
   'coverage.user_excluded': "已在加油站偏好中排除",
+  'corridor.sampled': "已搜索沿途 {checked} 个区域，不一定覆盖所有加油站。",
+  'corridor.partial': "沿途计划搜索 {planned} 个区域，已查 {checked} 个；部分路段可能未覆盖。",
+  'corridor.originOnly': "目前无法沿路找站，本次只搜索了出发点附近的加油站。",
   'offline.download': "下载离线搜索",
   'offline.saving': "保存中…",
   'offline.saved': "已保存离线搜索数据，可保留 24 小时。",

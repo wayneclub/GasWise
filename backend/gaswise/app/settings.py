@@ -69,6 +69,7 @@ class Settings(BaseSettings):
     price_sources: list[PriceSourceSettings] = Field(default_factory=list, max_length=20)
     mode: Literal["demo", "google", "prices_only"] = "demo"
     google_routes_enabled: bool = False
+    route_corridor_enabled: bool = False
     maps_web_routes_enabled: bool = False
     google_api_key: SecretStr = SecretStr("")
     maps_web_session_file: Path | None = None

@@ -6300,6 +6300,43 @@
         ],
         "title": "Route"
       },
+      "RouteDiscovery": {
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "sampled_route",
+              "near_origin_fallback"
+            ],
+            "title": "Scope"
+          },
+          "windows_planned": {
+            "type": "integer",
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Windows Planned",
+            "default": 0
+          },
+          "windows_checked": {
+            "type": "integer",
+            "maximum": 5.0,
+            "minimum": 0.0,
+            "title": "Windows Checked",
+            "default": 0
+          },
+          "partial": {
+            "type": "boolean",
+            "title": "Partial",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "scope"
+        ],
+        "title": "RouteDiscovery"
+      },
       "Search-Input": {
         "properties": {
           "excluded_brands": {
@@ -7631,6 +7668,11 @@
             "title": "Calculate Routes",
             "default": false
           },
+          "discover_along_route": {
+            "type": "boolean",
+            "title": "Discover Along Route",
+            "default": false
+          },
           "estimate_unrouted_routes": {
             "type": "boolean",
             "title": "Estimate Unrouted Routes",
@@ -7729,6 +7771,16 @@
               }
             ],
             "title": "Routes Checked At"
+          },
+          "route_discovery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RouteDiscovery"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "baseline": {
             "anyOf": [
@@ -7896,6 +7948,16 @@
               }
             ],
             "title": "Routes Checked At"
+          },
+          "route_discovery": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RouteDiscovery"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "baseline": {
             "anyOf": [

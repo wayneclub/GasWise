@@ -321,6 +321,11 @@ async def build_services(settings: Settings, overrides: ProviderOverrides):
             maps_web=caps.maps_web, router=caps.router, vehicles=caps.vehicles,
             aaa=caps.aaa, gate=caps.gate, top_tier=top_tier,
             demo=provider or DemoProvider() if settings.mode == "demo" else None,
+            road_geometry=(
+                google_prices.road_geometry
+                if settings.route_corridor_enabled and settings.google_routes_enabled
+                and google_prices is not None and settings.mode != "demo" else None
+            ),
         )
         stack.push_async_callback(smart.close)
 

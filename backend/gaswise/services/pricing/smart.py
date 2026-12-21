@@ -8,11 +8,13 @@ from gaswise.contracts.common import Route
 from gaswise.contracts.search import Search
 from gaswise.contracts.smart import (
     AcquisitionNeed,
+    RouteDiscovery,
     SmartResult,
     SmartSearch,
     SnapshotRoute,
 )
 from gaswise.domain.ports import (
+    PriceSnapshot,
     ProviderError,
     SmartRoutingNotConfiguredError,
     SnapshotNoRoutesError,
@@ -28,6 +30,7 @@ from gaswise.domain.pricing.route_estimates import estimate_route
 from gaswise.domain.pricing.top_tier import tag_top_tier
 from gaswise.infrastructure.observability import current
 from gaswise.infrastructure.provider_runtime.gate import SourceGate
+from gaswise.services.pricing.corridor import MAX_ROUTED_POINTS, discover_web_corridor, validated_geometry
 from gaswise.services.pricing.discovery import acquire
 from gaswise.services.pricing.progressive import ProgressiveSearchManager
 from gaswise.services.pricing.quote_projection import compare_shadow, read_candidates
@@ -79,6 +82,7 @@ class SmartService:
         shared_cache=None,
         *,
         gate: SourceGate | None = None,
+        road_geometry=None,
     ):
         self.mode = mode
         self.gasbuddy, self.google, self.router, self.demo = gasbuddy, google, router, demo
@@ -87,6 +91,7 @@ class SmartService:
         self.vehicles = vehicles
         self.top_tier = top_tier
         self.aaa = aaa
+        self.road_geometry = road_geometry
         if gate is not None and shared_cache is not None:
             raise ValueError("Pass the shared cache through the injected gate")
         self.gate = gate if gate is not None else SourceGate(shared_cache)
@@ -146,14 +151,63 @@ class SmartService:
         c = Collection(search=search, calls=calls)
         if vehicle and vehicle.fuel_recommendation:
             c.warnings.extend(vehicle.fuel_recommendation.assessment_warnings)
-        if self.demo is not None:
+        geometry = None
+        route_discovery = None
+        corridor_requested = (
+            query.discover_along_route and query.calculate_routes
+            and search.trip_mode == "on_route"
+        )
+        if corridor_requested:
+            route_discovery = RouteDiscovery(scope="near_origin_fallback")
+            if self.road_geometry is not None and sources is None:
+                try:
+                    calls["route_geometry"] = 1
+                    geometry = await validated_geometry(search, self.road_geometry)
+                except ProviderError:
+                    c.warnings.append("Driving geometry unavailable; station discovery was limited to the start area.")
+        if geometry is not None:
+            prices, coverage = await discover_web_corridor(
+                search, geometry, self._window_source(calls, stage_timings)
+            )
+            c.stations, c.statuses = prices.stations, prices.statuses
+            route_discovery = RouteDiscovery(
+                scope="sampled_route", windows_planned=coverage.windows_planned,
+                windows_checked=coverage.windows_checked, partial=coverage.partial,
+            )
+        elif self.demo is not None:
             c.stations = await self.demo.stations(search.model_copy(update={"max_results": 10}))
             c.status("synthetic", quote_count=len(c.stations))
         else:
             acquisitions = await acquire(self, search, query, stage_timings, sources)
             await merge_sources(self, acquisitions, c, query, sources)
         await self._enrich(c)
+        c.route_discovery = route_discovery
+        c.baseline = geometry.baseline if geometry is not None else None
+        c.corridor_route_limit = (
+            min(query.route_limit or MAX_ROUTED_POINTS, MAX_ROUTED_POINTS) if geometry is not None else None
+        )
         return c
+
+    def _window_source(self, calls, timings):
+        service = self
+
+        class SmartWindowSource:
+            async def snapshot(self, window):
+                if service.demo is not None:
+                    stations = await service.demo.stations(window)
+                    window_collection = Collection(search=window, calls=calls)
+                    window_collection.status("synthetic", quote_count=len(stations))
+                    return PriceSnapshot(stations, window_collection.statuses)
+                window_query = SmartSearch(
+                    **window.model_dump(), discovery_tiles=1, maps_detail_limit=0,
+                    station_lookup_limit=0, gasbuddy_page_limit=1,
+                )
+                window_collection = Collection(search=window, calls=calls)
+                acquisitions = await acquire(service, window, window_query, timings, None)
+                await merge_sources(service, acquisitions, window_collection, window_query, None)
+                return PriceSnapshot(window_collection.stations, window_collection.statuses)
+
+        return SmartWindowSource()
 
     async def _enrich(self, c):
         if self.top_tier is not None:
@@ -193,7 +247,9 @@ class SmartService:
             snapshot.regional_averages.extend(benchmarks(data, c.search.fuel_type))
 
     async def collect_routes(self, snapshot, route_limit, calls):
-        search = snapshot.query
+        search = snapshot.pricing_query()
+        if snapshot.route_discovery and snapshot.route_discovery.scope == "sampled_route":
+            route_limit = min(route_limit, MAX_ROUTED_POINTS)
         now = datetime.now(UTC)
         snapshot.routes_checked_at = snapshot.routes_checked_at or now
         router = self.demo or self.router
@@ -228,9 +284,10 @@ class SmartService:
             snapshot.baseline = Route(distance_meters=0, duration_seconds=0, source="no_trip")
         # Keep cheap AND nearby candidates. This is bounded shortlist discovery,
         # not proof of a global optimum. All snapshot quotes remain available.
+        priced_query = snapshot.pricing_query(search)
         selection = select_prices(
             snapshot.stations,
-            search if snapshot.estimate_unrouted_routes else search.model_copy(update={"payment_type": "cash_or_credit"}),
+            priced_query if snapshot.estimate_unrouted_routes else priced_query.model_copy(update={"payment_type": "cash_or_credit"}),
             now,
         )
         unique = {point_key(row.station.location): row.station for row in selection[0]}
@@ -282,6 +339,10 @@ class SmartService:
         if request.options is not None:
             values.update(request.options.model_dump(exclude_unset=True))
         values.update(previous.acquisition_options)
+        if previous.route_discovery is not None:
+            values.update(calculate_routes=True, discover_along_route=True, estimate_unrouted_routes=True,
+                          route_limit=MAX_ROUTED_POINTS)
+            return await self.collect(SmartSearch.model_validate(values), previous.vehicle)
         values.update(calculate_routes=False, estimate_unrouted_routes=previous.estimate_unrouted_routes)
         # The signed vehicle configuration and precise trip stay fixed during price refresh.
         fresh = await self.collect(SmartSearch.model_validate(values), previous.vehicle)
@@ -345,8 +406,9 @@ class SmartService:
         if snapshot.baseline is None:
             raise SnapshotNoRoutesError()
         now = datetime.now(UTC)
+        priced_query = snapshot.pricing_query(query)
         result = await evaluate_snapshot(
-            snapshot, query, self.mode, now, select_prices(snapshot.stations, query, now), result_limit=result_limit
+            snapshot, priced_query, self.mode, now, select_prices(snapshot.stations, priced_query, now), result_limit=result_limit
         )
         result.source_statuses = snapshot.source_statuses
         for row in [*result.results, *(row for board in result.leaderboards.values() for row in board)]:
