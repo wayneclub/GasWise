@@ -7,6 +7,7 @@ from pathlib import Path
 ROOT = Path(__file__).parent
 DIRECTORY = ROOT / "migrations"
 LOCK = 743103131
+RETIRED_BASELINE_TABLES = frozenset({"station_history"})
 
 
 class MigrationError(RuntimeError):
@@ -31,7 +32,8 @@ async def adopt(connection):
     for table, shape in expected.items():
         if actual.get(table) != shape:
             raise MigrationError(f"GasWise baseline 0001 mismatch at {table}: check columns and keys")
-    if actual.keys() != expected.keys():
+    unexpected = actual.keys() - expected.keys() - RETIRED_BASELINE_TABLES
+    if unexpected:
         raise MigrationError("GasWise baseline 0001 has unexpected tables")
     return True
 
