@@ -10,10 +10,10 @@ import pytest
 from gaswise.contracts.common import Point, Route, Station
 from gaswise.contracts.search import Search
 from gaswise.domain.ports import PriceSource, ProviderError, Router
+from gaswise.domain.pricing.comparison import select_prices
 from gaswise.infrastructure.observability import job
 from gaswise.infrastructure.provider_runtime.context import acquisition
 from gaswise.infrastructure.provider_runtime.gate import SourceGate
-from gaswise.domain.pricing.comparison import select_prices
 from gaswise.modules.recommendation.public.queries import Cost, decide, displayed, score
 from gaswise.providers.pricing.registry import SourceRegistry
 
