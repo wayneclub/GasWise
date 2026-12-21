@@ -167,6 +167,5 @@ No public endpoint, host installation, or real quote verification is implied.
   test and MCP call. Added capped corridor discovery and an opt-in geometry method
   on the existing Google Routes adapter. The website now opts in through its existing trip form, and renders the search
   coverage from the signed response. The nearby mode and REST URLs are unchanged.
-- Next: add guarded live acquisition after settling source approvals; use local
-  Streamable HTTP before enabling any remote access. Verify coverage and provider budgets against a permitted live route,
-  and verify output in Dot before claiming host support.
+- Added guarded live acquisition (`backend/gaswise/integrations/live.py`) and an off-by-default Streamable HTTP MCP endpoint (`POST /v1/connector/mcp` in `backend/gaswise/api/connector.py`) gated by `GASWISE_AGENT_CONNECTOR_ENABLED`, a dedicated `GASWISE_AGENT_CONNECTOR_TOKEN` (separate from `GASWISE_API_TOKEN`), and `GASWISE_AGENT_CONNECTOR_ALLOWED_SOURCES`.
+- Next: configure `GASWISE_AGENT_CONNECTOR_ALLOWED_SOURCES`, `GASWISE_AGENT_CONNECTOR_TOKEN`, and `GASWISE_AGENT_CONNECTOR_ENABLED=true` on a permitted live environment, verify live route/price coverage and provider budgets, and verify host invocation in Dot/ChatGPT before claiming live host support.

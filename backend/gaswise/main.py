@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 
 from gaswise.api import (
     alerts,
+    connector,
     history,
     locations,
     parts,
@@ -86,7 +87,7 @@ def create_app(
         allow_methods=["GET", "POST"],
         allow_headers=["Authorization", "Content-Type"],
     )
-    for module in (system, history, alerts, locations, parts, vehicles, sources, smart, recommendations, quality):
+    for module in (system, history, alerts, connector, locations, parts, vehicles, sources, smart, recommendations, quality):
         app.include_router(module.router)
 
     @app.middleware("http")

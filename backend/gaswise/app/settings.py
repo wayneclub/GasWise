@@ -95,6 +95,9 @@ class Settings(BaseSettings):
     gasbuddy_feed_url: HttpUrl | None = None
     gasbuddy_feed_token: SecretStr = SecretStr("")
     api_token: SecretStr = SecretStr("")
+    agent_connector_enabled: bool = False
+    agent_connector_token: SecretStr = SecretStr("")
+    agent_connector_allowed_sources: list[str] = Field(default_factory=list, max_length=20)
     plate_lookup_enabled: bool = False
     plate_lookup_source: Literal["vehicle_databases", "autozone"] = "vehicle_databases"
     vehicle_databases_api_key: SecretStr = SecretStr("")

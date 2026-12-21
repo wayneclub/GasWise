@@ -110,8 +110,11 @@ class SmartService:
     def sign(self, snapshot):
         return self.signer.sign(snapshot)
 
-    async def search(self, query):
-        return await self.gate.coalesce("search:" + query.model_dump_json(), lambda: self.collect(query))
+    async def search(self, query, *, sources=None):
+        prefix = f"search:{','.join(sorted(sources))}:" if sources else "search:"
+        return await self.gate.coalesce(
+            prefix + query.model_dump_json(), lambda: self.collect(query, sources=sources)
+        )
 
     async def start_progressive_search(self, query, *, supersedes=None):
         return await self.progressive.start(query, supersedes=supersedes)

@@ -7,4 +7,4 @@
 | Topic | Owner / Scope | Status | Doc |
 | --- | --- | --- | --- |
 | Architecture V2 | Backend, frontend, data, runtime | active work (V2-09 live checks open, V2-10 done, V2-11 next) | [architecture-v2/README.md](architecture-v2/README.md) |
-| Agent connector | Pricing / read-only MCP | Research complete; implementation pending | [Proposal](agent-connector/README.md) |
+| Agent connector | Pricing / read-only MCP | Guarded live & Streamable HTTP MCP implemented (off by default); live host QA pending | [Proposal](agent-connector/README.md) |
