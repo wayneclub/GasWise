@@ -8,9 +8,9 @@ import pytest
 from gaswise.contracts.common import Point, Route, SourceStatus, Station
 from gaswise.contracts.search import Search
 from gaswise.domain.pricing.comparison import comparable_prices, select_prices
-from gaswise.domain.pricing.fuel import fuel_model, route_fuel
 from gaswise.domain.pricing.payment import infer_payment, snapshot_history
-from gaswise.domain.pricing.ranking import Ranking, decide, displayed, score
+from gaswise.modules.recommendation.domain.fuel import fuel_model, route_fuel
+from gaswise.modules.recommendation.domain.ranking import Ranking, decide, displayed, score
 from tests.golden.support import assert_golden
 
 NOW = datetime(2026, 6, 1, 18, 0, tzinfo=UTC)

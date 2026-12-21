@@ -9,8 +9,8 @@ from gaswise.contracts.common import Point
 from gaswise.contracts.search import RankOptions
 from gaswise.contracts.smart import SmartRerank, SmartSearch
 from gaswise.domain.ports import ProviderError
-from gaswise.domain.pricing.top_tier import match_top_tier, us_brand_index
 from gaswise.main import create_app
+from gaswise.modules.recommendation.domain.top_tier import match_top_tier, us_brand_index
 from gaswise.providers.pricing.demo import DemoProvider
 from gaswise.providers.quality.top_tier import SOURCE_URL, TopTierProvider, parse_brand_page
 from gaswise.services.pricing.smart import SmartService

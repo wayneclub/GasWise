@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from gaswise.contracts.common import Point
 from gaswise.contracts.search import RankOptions, Search
 from gaswise.contracts.smart import SmartRerank, SmartSearch
-from gaswise.domain.pricing.fuel import fuel_model
+from gaswise.modules.recommendation.domain.fuel import fuel_model
 from gaswise.services.pricing.smart import SmartService
 from tests.support.service import client
 from tests.support.smart import CountingProvider

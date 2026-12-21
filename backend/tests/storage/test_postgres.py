@@ -11,7 +11,7 @@ import pytest
 from gaswise.contracts.common import Point
 from gaswise.contracts.sources import GasBuddySearch
 from gaswise.domain.ports import ProviderError
-from gaswise.domain.pricing.alerts import purchase_condition_key
+from gaswise.modules.alerts.domain.policy import purchase_condition_key
 from gaswise.providers.storage.postgres import PostgresPricingCache
 from gaswise.services.pricing.shared_cache import SharedPricingCache
 from tests.support.smart import RawGasBuddy

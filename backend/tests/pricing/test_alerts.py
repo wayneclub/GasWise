@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from gaswise.domain.pricing.alerts import AlertSignal, SmartAlertPolicy
+from gaswise.modules.alerts.domain.policy import AlertSignal, SmartAlertPolicy
 
 
 def signal(**changes):

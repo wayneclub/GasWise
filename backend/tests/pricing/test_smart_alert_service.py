@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from gaswise.modules.alerts.application.alerts import AlertAuthorizationError, SmartAlerts
 from gaswise.providers.notifications.webpush import PushSubscriptionCipher
-from gaswise.services.pricing.alerts import AlertAuthorizationError, SmartAlerts
 
 
 def cipher():

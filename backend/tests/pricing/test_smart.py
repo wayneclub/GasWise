@@ -880,7 +880,7 @@ async def test_twenty_precise_routes_keep_all_fifty_candidates_and_expand_withou
 
 def test_geometric_on_route_estimate_preserves_provider_baseline():
     from gaswise.contracts.common import Route
-    from gaswise.domain.pricing.route_estimates import estimate_route
+    from gaswise.modules.trips.domain.route_estimates import estimate_route
 
     origin, destination = Point(lat=34, lng=-118), Point(lat=35, lng=-118)
     baseline = Route(distance_meters=150000, duration_seconds=9000, source="fixture")
