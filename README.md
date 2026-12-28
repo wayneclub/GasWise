@@ -179,4 +179,4 @@ cp docker.env.example .env
 docker compose up -d --build --wait
 ```
 
-Open http://localhost:8080. Pushes to `main` automatically test and publish frontend/backend images to GHCR for Linux AMD64 and ARM64. See [Docker setup and live-provider credentials](docs/guides/docker.md).
+Open http://localhost:8080. Pushes to `main` automatically test and publish frontend/backend images to GHCR for Linux AMD64. See [Docker setup and live-provider credentials](docs/guides/docker.md).

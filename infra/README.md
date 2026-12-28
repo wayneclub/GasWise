@@ -61,7 +61,8 @@ Copy the current `docker-compose.yml` before deployment and run `deploy.sh` as
 The script pulls both images, waits for health, checks and reloads NPM, and records
 the release. A failed upgrade rolls back to the previous healthy image tag.
 GitHub Actions now deploys automatically after tests and both image publications
-succeed on `main` (push or manual workflow dispatch). PRs and tags do not deploy.
+succeed on `main` (push or manual workflow dispatch). Pushes that change only
+documentation do not run the workflow. PRs and tags do not deploy.
 The production environment records each deployment. Main runs and production
 deployments are serialized without cancelling an in-progress deployment.
 

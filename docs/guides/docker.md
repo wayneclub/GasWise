@@ -23,7 +23,7 @@ docker compose up -d --no-build --wait
 
 Images are `ghcr.io/wayneclub/gaswise-backend:latest` and `ghcr.io/wayneclub/gaswise-frontend:latest`. If the packages are private, sign in with `docker login ghcr.io` using a token with `read:packages`. GitHub package visibility is managed separately from repository visibility.
 
-Every push to `main` runs backend/frontend/gateway regression tests, builds both containers, and smoke-tests the frontend → authenticated gateway → backend demo flow. Only after these pass does it publish Linux AMD64 and ARM64 images to GHCR. Images receive `latest` and `sha-<commit>` tags; `v*` Git tags also produce a version tag. Pull requests validate but do not publish. Manual runs are available under GitHub Actions. Actions use immutable commit references. Publishing uses the workflow's short-lived GitHub token, not a saved registry password.
+Every push to `main` that changes more than documentation runs backend/frontend/gateway regression tests, builds both containers, and smoke-tests the frontend → authenticated gateway → backend demo flow. Only after these pass does it publish Linux AMD64 images to GHCR, the architecture of the production host; on an ARM machine build locally with `docker compose build`. Images receive `latest` and `sha-<commit>` tags; `v*` Git tags also produce a version tag. Pull requests validate but do not publish. Manual runs are available under GitHub Actions. Actions use immutable commit references. Publishing uses the workflow's short-lived GitHub token, not a saved registry password.
 
 ## Before pushing main
 
