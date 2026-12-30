@@ -16,6 +16,14 @@ Single source of truth for all AI agents (Antigravity, Claude Code, Codex, Curso
 - **Never** push or deploy autonomously. Before pushing shared `main`, inspect `origin/main..HEAD` and confirm each commit with its owner.
 - Distinguish read-only lint/typecheck commands from mutating auto-fix commands; never run broad auto-fix globs over files you did not change. See [docs/guides/development/documentation-workflow.md](docs/guides/development/documentation-workflow.md#git--shared-resource-rules).
 
+## Commit messages
+
+- First line: `type(scope): summary`, in English. The scope is optional and lowercase. The summary says what changed and has no final period.
+- Types that users notice: `feat`, `fix`, `perf`. Types they do not: `refactor`, `docs`, `test`, `build`, `ci`, `chore`, `style`. Use `revert` to undo a commit.
+- For an incompatible change, put `!` before the colon and add a body line `BREAKING CHANGE: effect and what to do`.
+- One commit does one thing. The body gives the reason. Never write only `update` or `fix bugs`.
+- Write every Markdown file in English, except translations named for their language, text shown to users in their own language, and original names or quotes.
+
 ## Quick Verification Commands (Read-Only)
 
 - Before pushing `main` (deploys to production): `npm run preflight` — the CI test job on a clean copy of the commit

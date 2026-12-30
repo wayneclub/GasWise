@@ -1,0 +1,13 @@
+#!/bin/sh
+# Refuses a commit whose first line is not `type(scope): summary`. Rules: AGENTS.md, "Commit messages".
+dir=$(git rev-parse --git-dir)
+# Moving an older commit keeps its message.
+if [ -e "$dir/CHERRY_PICK_HEAD" ] || [ -d "$dir/rebase-merge" ] || [ -d "$dir/rebase-apply" ]; then exit 0; fi
+subject=$(grep -v '^#' "$1" | sed -n '/./{p;q;}')
+case $subject in "" | "Merge "* | "Revert "* | "fixup! "* | "squash! "* | "amend! "*) exit 0 ;; esac
+types='feat|fix|perf|refactor|docs|test|build|ci|chore|style|revert'
+if ! printf '%s\n' "$subject" | grep -qE "^($types)(\([a-z0-9._/-]+\))?!?: [^ ].*[^. ]$"; then
+    printf 'Commit refused: "%s"\nUse: type(scope): summary   e.g. fix(calendar): show every study day\nTypes: %s\n' \
+        "$subject" "$(printf %s "$types" | tr '|' ' ')" >&2
+    exit 1
+fi
