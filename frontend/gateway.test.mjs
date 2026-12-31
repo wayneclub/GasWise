@@ -41,6 +41,19 @@ test('serves static root assets like analytics.js with long-lived cache headers'
   assert.equal(result.status, 200)
   assert.match(result.headers.get('cache-control'), /public, max-age=2592000/)
 })
+test('serves crawler files as cacheable text', async () => {
+  for (const [path, type, content] of [
+    ['/robots.txt', /^text\/plain/, /Sitemap: https:\/\/gaswise\.wayneclub\.com\/sitemap\.xml/],
+    ['/sitemap.xml', /^application\/xml/, /<loc>https:\/\/gaswise\.wayneclub\.com\/<\/loc>/],
+    ['/llms.txt', /^text\/plain/, /^# GasWise\n/],
+  ]) {
+    const result = await fetch(`${base}${path}`)
+    assert.equal(result.status, 200, path)
+    assert.match(result.headers.get('content-type'), type)
+    assert.match(result.headers.get('cache-control'), /public, max-age=2592000/)
+    assert.match(await result.text(), content)
+  }
+})
 test('serves the push service worker without browser or CDN caching', async () => {
   const result = await fetch(`${base}/sw.js`)
   assert.equal(result.status, 200)

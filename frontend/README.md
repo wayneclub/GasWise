@@ -81,13 +81,16 @@ description, the production canonical URL, Open Graph/Twitter metadata and
 WebSite/WebApplication JSON-LD. These are present in the initial HTML response.
 `public/robots.txt` permits the public site and excludes API crawling;
 `public/sitemap.xml` lists the single public URL (tabs and settings have no
-separate URLs). Vite copies both files and `favicon.svg` into `dist/`; the gateway
+separate URLs). `public/llms.txt` summarizes the product, its coverage and its
+limits for AI assistants; update it when those change. Vite copies these files and
+`favicon.svg` into `dist/`; the gateway
 serves text and XML with the corresponding content types.
 
-After deployment, verify `/`, `/robots.txt` and `/sitemap.xml` over public HTTPS.
-Submit `https://gaswise.wayneclub.com/sitemap.xml` in Google Search Console and
-request indexing for the homepage using URL Inspection. Search Console ownership
-verification must use the actual token supplied by Google. Metadata and a sitemap
+After deployment, verify `/`, `/robots.txt`, `/sitemap.xml` and `/llms.txt` over public HTTPS.
+The Google Search Console URL-prefix property `https://gaswise.wayneclub.com/` is
+verified through the `wayneclub.com` DNS record, so keep that TXT record. The
+sitemap was submitted on 2026-12-30, when the homepage was already indexed. After
+major homepage changes, request indexing again with URL Inspection. Metadata and a sitemap
 help discovery; Google controls indexing, timing, titles and snippets.
 
 A runnable same-origin gateway is included. With the backend on port 8000:

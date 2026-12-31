@@ -1,0 +1,25 @@
+# GasWise
+
+> GasWise is a free web app for drivers in the United States that finds the gas station worth driving to. It compares the full cost of a fill-up (fuel price, fuel burned on the drive and driving time) for the driver's own vehicle, fill amount and payment method.
+
+GasWise runs in the browser at https://gaswise.wayneclub.com/ on phones and desktops. It is a single-page app that needs JavaScript. Tabs and settings have no separate URLs, so the homepage is the only public page.
+
+## What it does
+
+- Ranks nearby stations by total cost instead of the posted price alone, with a choice to save money, save time or balance both.
+- Accepts the device location, an address, a city or a US ZIP code.
+- Identifies the vehicle by model name, VIN or US license plate, and uses EPA fuel economy and fuel grade data.
+- Compares cash and card prices.
+- Checks whether a car part fits the selected vehicle.
+
+## Good to know
+
+- Coverage is the United States. Prices are in USD per US gallon.
+- Prices come from third-party sources, can be out of date and may differ at the pump. A search does not guarantee every station in an area.
+- Prices depend on the location and time of each search, so this file and the homepage do not list any. Open the app for current results.
+- The `/api/` paths serve the app only. They are not a public API and are excluded from crawling.
+
+## Links
+
+- [GasWise app](https://gaswise.wayneclub.com/): Search and compare gas stations
+- [Sitemap](https://gaswise.wayneclub.com/sitemap.xml): Public URLs

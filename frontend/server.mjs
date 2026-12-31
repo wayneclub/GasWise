@@ -23,7 +23,7 @@ if (!['http:', 'https:'].includes(upstream.protocol) || upstream.username || ups
 const dist = await realpath(resolve(root, 'dist'))
 const allowed = new Set(['/v1/prices/history', '/v1/locations/resolve', '/v1/smart/stations/search', '/v1/smart/stations/add', '/v1/smart/offline-pack', '/v1/smart/search', '/v1/smart/search-jobs/start', '/v1/smart/search-jobs/poll', '/v1/smart/search-jobs/cancel', '/v1/smart/rerank', '/v1/smart/routes', '/v1/smart/refresh-prices', '/v1/vehicles/resolve', '/v1/vehicles/vin', '/v1/vehicles/plate', '/v1/parts/fitment', '/v1/parts/search', '/v1/alerts/config', '/v1/alerts/installations', '/v1/alerts/need-state', '/v1/alerts/test', '/v1/alerts/disable', '/v1/alerts/watches', '/v1/alerts/inbox'])
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.ico': 'image/x-icon' }
-const longLivedRootAssets = new Set(['/analytics.js', '/favicon.svg', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/manifest.json', '/robots.txt', '/sitemap.xml'])
+const longLivedRootAssets = new Set(['/analytics.js', '/favicon.svg', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/manifest.json', '/llms.txt', '/robots.txt', '/sitemap.xml'])
 const limits = new Map()
 const windowMs = 60000
 function json(response, status, detail) {
