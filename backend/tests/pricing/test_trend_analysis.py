@@ -1,8 +1,11 @@
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import pytest
+
 from gaswise.domain.pricing.trend_analysis import (
     analyze_price_band,
+    analyze_series_history,
     analyze_station_history,
     analyze_weekend_cycle,
     calculate_percentile,
@@ -95,3 +98,26 @@ def test_station_history_analysis_integration():
     assert result["price_band"]["min_price"] == "5.10"
     assert result["price_band"]["max_price"] == "5.20"
     assert result["weekend_cycle"]["is_pre_weekend"] is True
+
+
+@pytest.mark.parametrize("day, name", [(29, "Thursday"), (30, "Friday")])
+@pytest.mark.parametrize(
+    "latest, trend, hike_risk, risk_level",
+    [("5.30", "rising", True, "high"), ("5.00", "stable", True, "medium"), ("4.70", "falling", False, "low")],
+)
+def test_pre_weekend_codes_the_frontend_builds_its_text_from(day, name, latest, trend, hike_risk, risk_level):
+    observations = [
+        {"price": "5.00", "reported_at": "2026-10-22T10:00:00Z"},
+        {"price": "5.00", "reported_at": "2026-10-24T10:00:00Z"},
+        {"price": latest, "reported_at": "2026-10-27T10:00:00Z"},
+        {"price": latest, "reported_at": "2026-10-28T10:00:00Z"},
+    ]
+    cycle = analyze_weekend_cycle(observations, now=datetime(2026, 10, day, 12, 0, tzinfo=UTC))
+    assert (cycle["day_of_week"], cycle["trend"]) == (name, trend)
+    assert (cycle["pre_weekend_hike_risk"], cycle["risk_level"]) == (hike_risk, risk_level)
+
+
+def test_price_band_without_prices_has_no_percentile():
+    analysis = analyze_price_band([])
+    assert analysis["band"] == "mid_range"
+    assert analysis["percentile"] is None

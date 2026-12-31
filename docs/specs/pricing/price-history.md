@@ -1,6 +1,6 @@
 # Price observations
 
-> Status: current. Last updated: 2026-12-13.
+> Status: current. Last updated: 2026-12-30.
 
 The existing PostgreSQL `gaswise.quote_history` table records public quote
 observations independently of `gaswise.quotes`, the expiring serving cache.
@@ -73,6 +73,18 @@ this read endpoint. Results contain at most 1,000 latest observations; `truncate
 is explicit and limits all displayed statistics. No configured history store
 returns 503, while an empty matching period returns an empty list. Queries match a
 verified canonical identity or the exact source/station pair, never station names.
+
+When observations exist, `analysis` adds a price band and a pre-weekend risk. The
+panel builds this text in the user's language from structured fields:
+
+| Text | Fields |
+| --- | --- |
+| Band title and advice | `price_band.band` (`near_low`, `mid_range`, `near_high`) |
+| Percentile caption | `price_band.percentile`, rounded; when absent, the advice says there is too little data |
+| Weekend warning, shown only when `pre_weekend_hike_risk` is true | `weekend_cycle.trend` (`rising`, otherwise stable) and `weekend_cycle.day_of_week` (English weekday name, localized by the panel) |
+
+`price_band.advice` and `weekend_cycle.message` are Traditional Chinese only. They
+remain for API compatibility, and clients must not display them.
 
 ## Daily checks and popular-area repair
 

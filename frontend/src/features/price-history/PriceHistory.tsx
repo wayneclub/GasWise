@@ -9,6 +9,18 @@ import type { StationSummary } from '../../entities/station'
 const timestamp = (row: PriceObservation) => new Date(row.observation_kind === 'daily_check' ? row.observed_at : row.reported_at ?? row.observed_at).getTime()
 const seriesKey = (row: PriceObservation) => JSON.stringify([row.source, row.station_id, row.payment_type, row.condition])
 
+const BANDS = {
+  near_low: { icon: '✨', title: 'history.bandLow', advice: 'history.adviceLow' },
+  mid_range: { icon: '📊', title: 'history.bandMid', advice: 'history.adviceMid' },
+  near_high: { icon: '⚠️', title: 'history.bandHigh', advice: 'history.adviceHigh' },
+} as const
+const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+/** Localizes the API's English weekday name; 2024-01-01 was a Monday. */
+const weekdayName = (day: string, locale: string) => {
+  const index = WEEKDAYS.indexOf(day)
+  return index < 0 ? day : new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone: 'UTC' }).format(Date.UTC(2024, 0, 1 + index))
+}
+
 export function PriceHistory({ station }: { station: StationSummary }) {
   const { t, locale } = useI18n()
   const [expanded, setExpanded] = useState(false)
@@ -47,6 +59,8 @@ export function PriceHistory({ station }: { station: StationSummary }) {
   const span = last && first ? timestamp(last) - timestamp(first) : 0
   const x = (row: PriceObservation) => 35 + (span ? (timestamp(row) - timestamp(first)) / span : 0.5) * 280
   const y = (price: number) => 105 - (high === low ? 0.5 : (price - low) / (high - low)) * 70
+  const priceBand = data?.analysis?.price_band, weekend = data?.analysis?.weekend_cycle
+  const band = priceBand?.band ? BANDS[priceBand.band] : null
   return <section className="rounded-control border border-line bg-surface">
     <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className="flex min-h-11 w-full items-center justify-between gap-2 p-4 text-left text-sm font-semibold">
       <span>{t('history.title')}</span><span className="text-xs text-muted">{t(expanded ? 'history.hide' : 'history.show')} {expanded ? '−' : '+'}</span>
@@ -58,31 +72,32 @@ export function PriceHistory({ station }: { station: StationSummary }) {
         <div className="text-xs text-muted"><p className="mb-1">{t('history.series')}</p><Select label={t('history.series')} value={key ?? ''} onChange={setSelected}
           options={[...groups].map(([value, observations]) => ({ value, label: label(observations[0]) }))} /></div>
         <dl className="grid grid-cols-3 gap-2 rounded-control bg-sunken p-3 text-center">{[['history.low', perGallon(String(low))], ['history.high', perGallon(String(high))], ['history.change', delta == null ? '—' : `${delta > 0 ? '+' : delta < 0 ? '−' : ''}${perGallon(String(Math.abs(delta)))}`]].map(([title, value]) => <div key={title}><dt className="text-[11px] text-muted">{t(title as 'history.low')}</dt><dd className="num mt-1 text-sm font-semibold">{value}</dd></div>)}</dl>
-        {data.analysis?.price_band?.band ? (
+        {priceBand && band ? (
           <div className={`rounded-control p-3 text-xs flex items-center justify-between gap-2 ${
-            data.analysis.price_band.band === 'near_low'
+            priceBand.band === 'near_low'
               ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
-              : data.analysis.price_band.band === 'near_high'
+              : priceBand.band === 'near_high'
               ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
               : 'bg-sunken text-muted'
           }`}>
             <div>
               <div className="font-semibold flex items-center gap-1.5">
-                <span>{data.analysis.price_band.band === 'near_low' ? '✨ 近期低位' : data.analysis.price_band.band === 'near_high' ? '⚠️ 近期偏高' : '📊 常態區間'}</span>
-                {data.analysis.price_band.percentile != null && (
-                  <span className="text-[11px] opacity-80">(前 {data.analysis.price_band.percentile}% 百分位)</span>
+                <span aria-hidden="true">{band.icon}</span>
+                <span>{t(band.title)}</span>
+                {priceBand.percentile != null && (
+                  <span className="text-[11px] opacity-80">{t('history.percentile', { percentile: Math.round(priceBand.percentile) })}</span>
                 )}
               </div>
-              <p className="mt-0.5 leading-snug">{data.analysis.price_band.advice}</p>
+              <p className="mt-0.5 leading-snug">{t(priceBand.percentile == null ? 'history.adviceNoData' : band.advice)}</p>
             </div>
           </div>
         ) : null}
-        {data.analysis?.weekend_cycle?.pre_weekend_hike_risk ? (
+        {weekend?.pre_weekend_hike_risk ? (
           <div className="rounded-control bg-amber-500/10 border border-amber-500/30 p-2.5 text-xs text-amber-700 dark:text-amber-300 flex items-start gap-2">
-            <span className="text-base leading-none">⛽</span>
+            <span aria-hidden="true" className="text-base leading-none">⛽</span>
             <div>
-              <span className="font-semibold">週末調漲避險提醒</span>
-              <p className="mt-0.5 leading-snug opacity-90">{data.analysis.weekend_cycle.message}</p>
+              <span className="font-semibold">{t('history.weekendTitle')}</span>
+              <p className="mt-0.5 leading-snug opacity-90">{t(weekend.trend === 'rising' ? 'history.weekendRising' : 'history.weekendStable', { day: weekdayName(weekend.day_of_week, locale) })}</p>
             </div>
           </div>
         ) : null}
