@@ -20,7 +20,7 @@ export function LifeZones({ prefs, onSelect }: { prefs: Prefs; onSelect?: (zone:
   const [queryText, setQueryText] = useState('')
   const [nameText, setNameText] = useState('')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<'location.empty' | 'location.error' | null>(null)
 
   const reload = async () => {
     const list = await loadLifeZones()
@@ -45,7 +45,7 @@ export function LifeZones({ prefs, onSelect }: { prefs: Prefs; onSelect?: (zone:
       const res = await api.resolveLocation(queryText.trim(), locale)
       const locations = res.candidates
       if (!locations || !locations.length) {
-        setError('location_not_found')
+        setError('location.empty')
         return
       }
       const top = locations[0]
@@ -65,7 +65,7 @@ export function LifeZones({ prefs, onSelect }: { prefs: Prefs; onSelect?: (zone:
       setQueryText('')
       setNameText('')
     } catch {
-      setError('location_search_failed')
+      setError('location.error')
     } finally {
       setBusy(false)
     }
@@ -179,7 +179,7 @@ export function LifeZones({ prefs, onSelect }: { prefs: Prefs; onSelect?: (zone:
               <TextInput
                 aria-label={t(`lifezones.${addingKind}`)}
                 value={nameText}
-                placeholder={addingKind === 'home' ? '🏠 住家 (如 90015)' : addingKind === 'work' ? '💼 公司 (如 90007)' : '自訂名稱'}
+                placeholder={t(`lifezones.${addingKind}`)}
                 onChange={(e) => setNameText(e.target.value)}
               />
               <TextInput
@@ -189,10 +189,10 @@ export function LifeZones({ prefs, onSelect }: { prefs: Prefs; onSelect?: (zone:
                 onChange={(e) => setQueryText(e.target.value)}
               />
             </div>
-            {error ? <p className="text-xs text-caution">{error}</p> : null}
+            {error ? <p role="alert" className="text-xs text-caution">{t(error)}</p> : null}
             <div className="flex items-center gap-2 justify-end">
               <Button variant="ghost" onClick={() => { setAddingKind(null); setError(null) }}>
-                Cancel
+                {t('garage.cancel')}
               </Button>
               <Button disabled={busy || !queryText.trim()} onClick={() => void handleAdd(addingKind)}>
                 {t('lifezones.add')}
@@ -202,12 +202,12 @@ export function LifeZones({ prefs, onSelect }: { prefs: Prefs; onSelect?: (zone:
         ) : (
           <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-line">
             {!hasHome ? (
-              <Button variant="secondary" onClick={() => { setAddingKind('home'); setNameText('🏠 住家 (90015)'); setQueryText('90015') }}>
+              <Button variant="secondary" onClick={() => { setAddingKind('home'); setNameText(t('lifezones.home')); setQueryText('90015') }}>
                 + {t('lifezones.home')}
               </Button>
             ) : null}
             {!hasWork ? (
-              <Button variant="secondary" onClick={() => { setAddingKind('work'); setNameText('💼 公司 (90007)'); setQueryText('90007') }}>
+              <Button variant="secondary" onClick={() => { setAddingKind('work'); setNameText(t('lifezones.work')); setQueryText('90007') }}>
                 + {t('lifezones.work')}
               </Button>
             ) : null}
