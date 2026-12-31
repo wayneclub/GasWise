@@ -1978,7 +1978,13 @@ export interface components {
             observations: components["schemas"]["PriceObservation"][];
             /** Truncated */
             truncated: boolean;
+            /** @description Analysis of the series that holds the latest observation. */
             analysis?: components["schemas"]["HistoryAnalysis"] | null;
+            /**
+             * Series
+             * @description The same analysis for every series.
+             */
+            series?: components["schemas"]["SeriesAnalysis"][] | null;
         };
         /** PriceObservation */
         PriceObservation: {
@@ -2866,6 +2872,21 @@ export interface components {
                 [key: string]: string[];
             };
             vehicle?: components["schemas"]["VehicleProfile-Output"] | null;
+        };
+        /** SeriesAnalysis */
+        SeriesAnalysis: {
+            price_band: components["schemas"]["PriceBand"];
+            weekend_cycle: components["schemas"]["WeekendCycle"];
+            /** Observation Count */
+            observation_count: number;
+            /** Source */
+            source: string;
+            /** Station Id */
+            station_id: string;
+            /** Payment Type */
+            payment_type: string;
+            /** Condition */
+            condition: string;
         };
         /** SmartOfflineRequest */
         SmartOfflineRequest: {

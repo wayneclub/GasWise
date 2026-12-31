@@ -7,7 +7,7 @@ import { fuelKey, perGallon, sourceLabel } from '../../entities/recommendation'
 import type { StationSummary } from '../../entities/station'
 
 const timestamp = (row: PriceObservation) => new Date(row.observation_kind === 'daily_check' ? row.observed_at : row.reported_at ?? row.observed_at).getTime()
-const seriesKey = (row: PriceObservation) => JSON.stringify([row.source, row.station_id, row.payment_type, row.condition])
+const seriesKey = (row: Pick<PriceObservation, 'source' | 'station_id' | 'payment_type' | 'condition'>) => JSON.stringify([row.source, row.station_id, row.payment_type, row.condition])
 
 const BANDS = {
   near_low: { icon: '✨', title: 'history.bandLow', advice: 'history.adviceLow' },
@@ -59,7 +59,8 @@ export function PriceHistory({ station }: { station: StationSummary }) {
   const span = last && first ? timestamp(last) - timestamp(first) : 0
   const x = (row: PriceObservation) => 35 + (span ? (timestamp(row) - timestamp(first)) / span : 0.5) * 280
   const y = (price: number) => 105 - (high === low ? 0.5 : (price - low) / (high - low)) * 70
-  const priceBand = data?.analysis?.price_band, weekend = data?.analysis?.weekend_cycle
+  const analysis = data?.series?.find((item) => seriesKey(item) === key) ?? data?.analysis
+  const priceBand = analysis?.price_band, weekend = analysis?.weekend_cycle
   const band = priceBand?.band ? BANDS[priceBand.band] : null
   return <section className="rounded-control border border-line bg-surface">
     <button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className="flex min-h-11 w-full items-center justify-between gap-2 p-4 text-left text-sm font-semibold">

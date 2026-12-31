@@ -8,7 +8,7 @@ from gaswise.api.dependencies import authorize, get_services
 from gaswise.app.runtime import Services
 from gaswise.contracts.common import Model
 from gaswise.domain.ports import ProviderError
-from gaswise.domain.pricing.trend_analysis import analyze_station_history
+from gaswise.domain.pricing.trend_analysis import analyze_series_history, analyze_station_history
 
 router = APIRouter()
 
@@ -61,10 +61,19 @@ class HistoryAnalysis(Model):
     observation_count: int
 
 
+class SeriesAnalysis(HistoryAnalysis):
+    source: str
+    station_id: str
+    payment_type: str
+    condition: str
+
+
 class PriceHistory(Model):
     observations: list[PriceObservation] = Field(max_length=1000)
     truncated: bool
-    analysis: HistoryAnalysis | None = None
+    analysis: HistoryAnalysis | None = Field(
+        default=None, description="Analysis of the series that holds the latest observation.")
+    series: list[SeriesAnalysis] | None = Field(default=None, description="The same analysis for every series.")
 
 
 @router.post("/v1/prices/history", response_model=PriceHistory, response_model_exclude_none=True, dependencies=[Depends(authorize)])
@@ -80,6 +89,7 @@ async def price_history(body: HistoryRequest, services: Services = Depends(get_s
             "observations": observations,
             "truncated": raw.get("truncated", False),
             "analysis": analysis,
+            "series": analyze_series_history(observations) or None,
         }
     except ProviderError:
         raise HTTPException(503, "price_history_unavailable") from None

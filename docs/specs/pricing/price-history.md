@@ -74,8 +74,10 @@ is explicit and limits all displayed statistics. No configured history store
 returns 503, while an empty matching period returns an empty list. Queries match a
 verified canonical identity or the exact source/station pair, never station names.
 
-When observations exist, `analysis` adds a price band and a pre-weekend risk. The
-panel builds this text in the user's language from structured fields:
+When observations exist, `series` adds a price band and a pre-weekend risk for each
+source, station, payment basis and purchase condition. `analysis` holds the same
+result for the series with the latest observation. The panel shows the selected
+series and builds this text in the user's language from structured fields:
 
 | Text | Fields |
 | --- | --- |
@@ -83,9 +85,9 @@ panel builds this text in the user's language from structured fields:
 | Percentile caption | `price_band.percentile`, rounded; when absent, the advice says there is too little data |
 | Weekend warning, shown only when `pre_weekend_hike_risk` is true | `weekend_cycle.trend` (`rising`, otherwise stable) and `weekend_cycle.day_of_week` (English weekday name, localized by the panel) |
 
-The band ranks the latest observation, by chart time, among observations with the
-same source, station, payment basis and purchase condition. This is the series the
-panel opens on; choosing another series does not change the band.
+The band ranks a series' latest observation, by chart time, among that series only.
+The trend uses the same series and time. The weekday is the current day in
+America/Los_Angeles, the zone that also defines a daily check.
 
 `price_band.advice` and `weekend_cycle.message` are Traditional Chinese only. They
 remain for API compatibility, and clients must not display them.

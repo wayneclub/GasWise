@@ -5,6 +5,7 @@ import pytest
 
 from gaswise.domain.pricing.trend_analysis import (
     analyze_price_band,
+    analyze_series_history,
     analyze_station_history,
     analyze_weekend_cycle,
     calculate_percentile,
@@ -157,3 +158,44 @@ def test_station_band_dates_daily_checks_by_collection_time():
     checked = {**_report("4.90", 20), "observed_at": "2026-10-28T11:00:00Z", "observation_kind": "daily_check"}
     result = analyze_station_history([_report("5.50", 27), _report("5.30", 25), checked])["price_band"]
     assert (result["current_price"], result["band"]) == ("4.90", "near_low")
+
+
+def test_each_payment_condition_is_compared_only_with_itself():
+    observations = [
+        _report("5.20", 20, payment_type="credit", condition="normal"),
+        _report("4.80", 19, payment_type="cash", condition="normal"),
+        _report("5.00", 18, payment_type="credit", condition="normal"),
+        _report("5.00", 17, payment_type="cash", condition="normal"),
+        _report("4.50", 16, payment_type="cash", condition="member"),
+    ]
+    assert [
+        (s["payment_type"], s["condition"], s["price_band"]["current_price"], s["price_band"]["band"], s["observation_count"])
+        for s in analyze_series_history(observations)
+    ] == [
+        ("credit", "normal", "5.20", "near_high", 2),
+        ("cash", "normal", "4.80", "near_low", 2),
+        ("cash", "member", "4.50", "mid_range", 1),
+    ]
+
+
+def test_weekend_trend_ignores_other_payment_series():
+    # Credit is flat; the older, cheaper cash reports must not make it look like a rise.
+    credit = [_report("5.40", d, payment_type="credit") for d in (28, 27, 26)]
+    cash = [_report("4.90", d, payment_type="cash") for d in (24, 23, 22)]
+    cycle = analyze_station_history([*credit, *cash], now=datetime(2026, 10, 29, 19, 0, tzinfo=UTC))["weekend_cycle"]
+    assert (cycle["trend"], cycle["risk_level"]) == ("stable", "medium")
+
+
+def test_weekend_trend_dates_daily_checks_by_collection_time():
+    checked = [
+        {**_report("4.90", 20), "observed_at": f"2026-10-{day}T11:00:00Z", "observation_kind": "daily_check"}
+        for day in (27, 28)
+    ]
+    cycle = analyze_weekend_cycle([_report("5.30", 24), _report("5.30", 25), *checked])
+    assert cycle["trend"] == "falling"
+
+
+def test_weekday_follows_los_angeles_instead_of_utc():
+    # 02:00 UTC on Thursday is still Wednesday evening in Los Angeles.
+    cycle = analyze_weekend_cycle([], now=datetime(2026, 10, 29, 2, 0, tzinfo=UTC))
+    assert (cycle["day_of_week"], cycle["is_pre_weekend"]) == ("Wednesday", False)

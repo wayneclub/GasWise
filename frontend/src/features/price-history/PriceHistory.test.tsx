@@ -120,3 +120,23 @@ it.each(['en', 'es', 'ko', 'ja'] as const)('shows no Chinese analysis text in %s
     cleanup()
   }
 })
+
+it('explains the selected payment series, not only the latest one', async () => {
+  const { price_band, weekend_cycle } = analysis({ band: 'near_high', percentile: 90 })
+  const cash = { ...observation, reported_at: '2026-10-11T12:00:00Z', payment_type: 'cash' }
+  const credit = { ...observation, payment_type: 'credit' }
+  const identity = { source: 'waze', station_id: 'one', condition: 'normal', observation_count: 1, weekend_cycle }
+  vi.spyOn(api, 'priceHistory').mockResolvedValue({
+    truncated: false, observations: [credit, cash], analysis: { price_band, weekend_cycle, observation_count: 2 },
+    series: [
+      { ...identity, payment_type: 'credit', price_band },
+      { ...identity, payment_type: 'cash', price_band: { ...price_band, band: 'near_low', percentile: 10 } },
+    ],
+  })
+  show(); fireEvent.click(screen.getByRole('button', { name: /Price history/ }))
+  expect(await screen.findByText('Near recent high')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: /^Source \/ payment \/ conditions/ }))
+  fireEvent.click(screen.getAllByRole('option')[1])
+  expect(screen.getByText('Near recent low')).toBeInTheDocument()
+  expect(screen.queryByText('Near recent high')).not.toBeInTheDocument()
+})

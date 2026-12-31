@@ -46,3 +46,26 @@ async def test_history_endpoint_bounded_input_and_unavailable_storage():
         response = await client.post("/v1/prices/history", json=body)
         assert response.json() == {"observations": [], "truncated": False}
         cache.price_history.assert_awaited_once_with(None, "waze", "one", "regular", 30)
+
+
+@pytest.mark.asyncio
+async def test_history_endpoint_analyzes_each_series_and_leads_with_the_newest():
+    def row(payment, price, day):
+        time = f"2026-10-{day}T18:00:00+00:00"
+        return dict(observation_kind="report", source="waze", station_id="one", payment_type=payment,
+                    condition="normal", price=price, reported_at=time, observed_at=time, membership=None, octane=None)
+
+    # Newest first, as the store returns them.
+    rows = [row("cash", "4.90", 20), row("credit", "5.60", 19), row("cash", "5.10", 18), row("credit", "5.40", 17)]
+    cache = SimpleNamespace(price_history=AsyncMock(return_value={"observations": rows, "truncated": False}))
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[get_settings] = lambda: Settings(api_token="")
+    app.dependency_overrides[get_services] = lambda: SimpleNamespace(smart=SimpleNamespace(shared_cache=cache))
+    body = dict(source="waze", station_id="one", fuel_type="regular", days=30)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        result = (await client.post("/v1/prices/history", json=body)).json()
+    assert [(s["payment_type"], s["price_band"]["current_price"], s["price_band"]["band"]) for s in result["series"]] == [
+        ("cash", "4.90", "near_low"), ("credit", "5.60", "near_high"),
+    ]
+    assert result["analysis"]["price_band"] == result["series"][0]["price_band"]

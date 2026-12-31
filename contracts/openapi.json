@@ -5054,7 +5054,23 @@
               {
                 "type": "null"
               }
-            ]
+            ],
+            "description": "Analysis of the series that holds the latest observation."
+          },
+          "series": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SeriesAnalysis"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Series",
+            "description": "The same analysis for every series."
           }
         },
         "additionalProperties": false,
@@ -7196,6 +7212,48 @@
           "excluded_count"
         ],
         "title": "SearchResult"
+      },
+      "SeriesAnalysis": {
+        "properties": {
+          "price_band": {
+            "$ref": "#/components/schemas/PriceBand"
+          },
+          "weekend_cycle": {
+            "$ref": "#/components/schemas/WeekendCycle"
+          },
+          "observation_count": {
+            "type": "integer",
+            "title": "Observation Count"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "station_id": {
+            "type": "string",
+            "title": "Station Id"
+          },
+          "payment_type": {
+            "type": "string",
+            "title": "Payment Type"
+          },
+          "condition": {
+            "type": "string",
+            "title": "Condition"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "price_band",
+          "weekend_cycle",
+          "observation_count",
+          "source",
+          "station_id",
+          "payment_type",
+          "condition"
+        ],
+        "title": "SeriesAnalysis"
       },
       "SmartOfflineRequest": {
         "properties": {

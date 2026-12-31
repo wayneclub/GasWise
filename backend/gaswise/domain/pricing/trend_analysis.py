@@ -4,10 +4,15 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from statistics import median
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 BandName = Literal["near_low", "mid_range", "near_high"]
 RiskLevel = Literal["low", "medium", "high"]
 PriceTrend = Literal["rising", "falling", "stable"]
+
+# Daily collection defines "today" in this zone, so the weekday must agree with it.
+LOCAL_TIME = ZoneInfo("America/Los_Angeles")
+SERIES_FIELDS = ("source", "station_id", "payment_type", "condition")
 
 
 def calculate_percentile(prices: list[Decimal], target: Decimal) -> float:
@@ -74,7 +79,7 @@ def analyze_weekend_cycle(
     now: datetime | None = None,
 ) -> dict:
     """Analyze pre-weekend price hike risk and day-of-week patterns."""
-    now = now or datetime.now(UTC)
+    now = (now or datetime.now(UTC)).astimezone(LOCAL_TIME)
     day_of_week = now.weekday()  # Monday=0, Tuesday=1, Wednesday=2, Thursday=3, Friday=4, Saturday=5, Sunday=6
     day_names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
     current_day_name = day_names[day_of_week]
@@ -83,20 +88,7 @@ def analyze_weekend_cycle(
     is_pre_weekend = day_of_week in {3, 4}
 
     # Analyze short term trend from recent observations (last 7 days vs older)
-    dated_obs = []
-    for obs in observations:
-        t_str = obs.get("reported_at") or obs.get("observed_at")
-        price_val = obs.get("price")
-        if not t_str or not price_val:
-            continue
-        try:
-            dt = datetime.fromisoformat(t_str.replace("Z", "+00:00"))
-            p = Decimal(str(price_val))
-            if p > 0:
-                dated_obs.append((dt, p))
-        except (ValueError, TypeError):
-            continue
-
+    dated_obs = [(time, price) for obs, price in _priced(observations) if (time := _observation_time(obs))]
     dated_obs.sort(key=lambda x: x[0])
 
     trend: PriceTrend = "stable"
@@ -157,11 +149,11 @@ def _observation_time(obs: dict) -> datetime | None:
 
 
 def _series(obs: dict) -> tuple:
-    return tuple(obs.get(key) for key in ("source", "station_id", "payment_type", "condition"))
+    return tuple(obs.get(key) for key in SERIES_FIELDS)
 
 
-def analyze_station_history(observations: list[dict], now: datetime | None = None) -> dict:
-    """Price band of the latest observation within its own series, plus the weekend cycle."""
+def _priced(observations: list[dict]) -> list[tuple[dict, Decimal]]:
+    """Observations with a usable price."""
     priced = []
     for obs in observations:
         try:
@@ -170,17 +162,33 @@ def analyze_station_history(observations: list[dict], now: datetime | None = Non
                 priced.append((obs, price))
         except ArithmeticError:
             continue
+    return priced
 
+
+def analyze_station_history(observations: list[dict], now: datetime | None = None) -> dict:
+    """Price band and weekend cycle of the series that holds the latest observation."""
+    priced = _priced(observations)
+    series: list[tuple[dict, Decimal]] = []
+    current_price = None
     dated = [(time, obs, price) for obs, price in priced if (time := _observation_time(obs))]
     if dated:
         # max() keeps the first of equal times, which is the series the panel opens on.
         _, latest, current_price = max(dated, key=lambda item: item[0])
-        band = analyze_price_band([p for obs, p in priced if _series(obs) == _series(latest)], current_price)
-    else:
-        band = analyze_price_band([])
+        series = [(obs, price) for obs, price in priced if _series(obs) == _series(latest)]
 
     return {
-        "price_band": band,
-        "weekend_cycle": analyze_weekend_cycle(observations, now),
+        "price_band": analyze_price_band([price for _, price in series], current_price),
+        "weekend_cycle": analyze_weekend_cycle([obs for obs, _ in series], now),
         "observation_count": len(priced),
     }
+
+
+def analyze_series_history(observations: list[dict], now: datetime | None = None) -> list[dict]:
+    """Analyze every series on its own, in order of first appearance."""
+    groups: dict[tuple, list[dict]] = {}
+    for obs in observations:
+        groups.setdefault(_series(obs), []).append(obs)
+    return [
+        dict(zip(SERIES_FIELDS, key, strict=True)) | analyze_station_history(group, now)
+        for key, group in groups.items()
+    ]
