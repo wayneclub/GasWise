@@ -54,6 +54,18 @@ test('serves crawler files as cacheable text', async () => {
     assert.match(await result.text(), content)
   }
 })
+test('serves the social sharing image at the size the page declares', async () => {
+  const html = await (await fetch(base)).text()
+  const url = html.match(/property="og:image" content="([^"]+)"/)[1]
+  const result = await fetch(`${base}${new URL(url).pathname}`)
+  assert.equal(result.status, 200)
+  assert.equal(result.headers.get('content-type'), 'image/png')
+  assert.match(result.headers.get('cache-control'), /public, max-age=2592000/)
+  const png = Buffer.from(await result.arrayBuffer())
+  for (const [name, offset] of [['width', 16], ['height', 20]]) {
+    assert.equal(png.readUInt32BE(offset), Number(html.match(new RegExp(`og:image:${name}" content="(\\d+)"`))[1]))
+  }
+})
 test('serves the push service worker without browser or CDN caching', async () => {
   const result = await fetch(`${base}/sw.js`)
   assert.equal(result.status, 200)

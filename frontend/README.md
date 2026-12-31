@@ -77,7 +77,8 @@ consent interface; add a consent solution if consent-gated collection is require
 ### Search visibility
 
 `index.html` includes the title `GasWise — Fuel smarter. Save more.`, a search
-description, the production canonical URL, Open Graph/Twitter metadata and
+description, the production canonical URL, Open Graph/Twitter metadata with a
+1200x630 sharing image (`public/og-image.png`) and
 WebSite/WebApplication JSON-LD. These are present in the initial HTML response.
 `public/robots.txt` permits the public site and excludes API crawling;
 `public/sitemap.xml` lists the single public URL (tabs and settings have no
