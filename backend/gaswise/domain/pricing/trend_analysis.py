@@ -20,14 +20,14 @@ def calculate_percentile(prices: list[Decimal], target: Decimal) -> float:
 
 
 def analyze_price_band(prices: list[Decimal], current_price: Decimal | None = None) -> dict:
-    """Analyze price distribution over historical observations."""
+    """Analyze where the current price sits among historical prices."""
     valid_prices = sorted(p for p in prices if p > 0)
-    if not valid_prices:
+    if not valid_prices or current_price is None:
         return {
             "min_price": None,
             "max_price": None,
             "median_price": None,
-            "current_price": str(current_price) if current_price else None,
+            "current_price": str(current_price) if current_price is not None else None,
             "percentile": None,
             "band": "mid_range",
             "is_cycle_low": False,
@@ -38,8 +38,7 @@ def analyze_price_band(prices: list[Decimal], current_price: Decimal | None = No
     min_p = valid_prices[0]
     max_p = valid_prices[-1]
     med_p = Decimal(str(median(valid_prices)))
-    target = current_price if current_price is not None else valid_prices[-1]
-    percentile = calculate_percentile(valid_prices, target)
+    percentile = calculate_percentile(valid_prices, current_price)
 
     if percentile <= 25.0:
         band: BandName = "near_low"
@@ -61,7 +60,7 @@ def analyze_price_band(prices: list[Decimal], current_price: Decimal | None = No
         "min_price": str(min_p),
         "max_price": str(max_p),
         "median_price": str(med_p),
-        "current_price": str(target),
+        "current_price": str(current_price),
         "percentile": percentile,
         "band": band,
         "is_cycle_low": is_low,
@@ -146,28 +145,42 @@ def analyze_weekend_cycle(
     }
 
 
-def analyze_station_history(
-    observations: list[dict],
-    current_price: Decimal | None = None,
-    now: datetime | None = None,
-) -> dict:
-    """Full 30-day price band and weekend cycle analysis for a station."""
-    prices = []
-    for obs in observations:
-        p_val = obs.get("price")
-        if p_val:
-            try:
-                p = Decimal(str(p_val))
-                if p > 0:
-                    prices.append(p)
-            except (ValueError, TypeError):
-                continue
+def _observation_time(obs: dict) -> datetime | None:
+    """Time shown on the chart: collection time for daily checks, otherwise report time."""
+    value = obs.get("observed_at") if obs.get("observation_kind") == "daily_check" else None
+    value = value or obs.get("reported_at") or obs.get("observed_at")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except (AttributeError, ValueError, TypeError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
-    band = analyze_price_band(prices, current_price)
-    cycle = analyze_weekend_cycle(observations, now)
+
+def _series(obs: dict) -> tuple:
+    return tuple(obs.get(key) for key in ("source", "station_id", "payment_type", "condition"))
+
+
+def analyze_station_history(observations: list[dict], now: datetime | None = None) -> dict:
+    """Price band of the latest observation within its own series, plus the weekend cycle."""
+    priced = []
+    for obs in observations:
+        try:
+            price = Decimal(str(obs.get("price")))
+            if price > 0:
+                priced.append((obs, price))
+        except ArithmeticError:
+            continue
+
+    dated = [(time, obs, price) for obs, price in priced if (time := _observation_time(obs))]
+    if dated:
+        # max() keeps the first of equal times, which is the series the panel opens on.
+        _, latest, current_price = max(dated, key=lambda item: item[0])
+        band = analyze_price_band([p for obs, p in priced if _series(obs) == _series(latest)], current_price)
+    else:
+        band = analyze_price_band([])
 
     return {
         "price_band": band,
-        "weekend_cycle": cycle,
-        "observation_count": len(prices),
+        "weekend_cycle": analyze_weekend_cycle(observations, now),
+        "observation_count": len(priced),
     }

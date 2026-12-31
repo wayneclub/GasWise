@@ -121,3 +121,81 @@ def test_price_band_without_prices_has_no_percentile():
     analysis = analyze_price_band([])
     assert analysis["band"] == "mid_range"
     assert analysis["percentile"] is None
+
+
+def _report(price, day, **fields):
+    return {"price": price, "reported_at": f"2026-10-{day}T10:00:00Z", "observed_at": f"2026-10-{day}T11:00:00Z", **fields}
+
+
+@pytest.mark.parametrize(
+    "prices, latest, band",
+    [
+        (("5.50", "5.30", "5.10", "4.90"), "4.90", "near_low"),
+        (("4.90", "5.10", "5.30", "5.50"), "5.50", "near_high"),
+        (("4.90", "5.50", "5.10", "5.30", "5.20"), "5.20", "mid_range"),
+    ],
+)
+@pytest.mark.parametrize("newest_first", [True, False])
+def test_station_band_compares_the_latest_price(prices, latest, band, newest_first):
+    observations = [_report(price, 20 + i) for i, price in enumerate(prices)]
+    if newest_first:  # the order the history store returns
+        observations.reverse()
+    result = analyze_station_history(observations)["price_band"]
+    assert (result["current_price"], result["band"]) == (latest, band)
+
+
+def test_station_band_stays_within_the_latest_price_series():
+    cash = [_report(p, d, payment_type="cash") for p, d in (("4.50", 25), ("4.55", 23), ("4.60", 21))]
+    credit = [_report(p, d, payment_type="credit") for p, d in (("5.10", 26), ("5.30", 24), ("5.50", 22))]
+    result = analyze_station_history([*credit, *cash])
+    assert result["price_band"]["band"] == "near_low"
+    assert (result["price_band"]["min_price"], result["price_band"]["max_price"]) == ("5.10", "5.50")
+    assert result["observation_count"] == 6
+
+
+def test_station_band_dates_daily_checks_by_collection_time():
+    # The older report was checked again later, so it is the latest price.
+    checked = {**_report("4.90", 20), "observed_at": "2026-10-28T11:00:00Z", "observation_kind": "daily_check"}
+    result = analyze_station_history([_report("5.50", 27), _report("5.30", 25), checked])["price_band"]
+    assert (result["current_price"], result["band"]) == ("4.90", "near_low")
+
+
+def test_each_payment_condition_is_compared_only_with_itself():
+    observations = [
+        _report("5.20", 20, payment_type="credit", condition="normal"),
+        _report("4.80", 19, payment_type="cash", condition="normal"),
+        _report("5.00", 18, payment_type="credit", condition="normal"),
+        _report("5.00", 17, payment_type="cash", condition="normal"),
+        _report("4.50", 16, payment_type="cash", condition="member"),
+    ]
+    assert [
+        (s["payment_type"], s["condition"], s["price_band"]["current_price"], s["price_band"]["band"], s["observation_count"])
+        for s in analyze_series_history(observations)
+    ] == [
+        ("credit", "normal", "5.20", "near_high", 2),
+        ("cash", "normal", "4.80", "near_low", 2),
+        ("cash", "member", "4.50", "mid_range", 1),
+    ]
+
+
+def test_weekend_trend_ignores_other_payment_series():
+    # Credit is flat; the older, cheaper cash reports must not make it look like a rise.
+    credit = [_report("5.40", d, payment_type="credit") for d in (28, 27, 26)]
+    cash = [_report("4.90", d, payment_type="cash") for d in (24, 23, 22)]
+    cycle = analyze_station_history([*credit, *cash], now=datetime(2026, 10, 29, 19, 0, tzinfo=UTC))["weekend_cycle"]
+    assert (cycle["trend"], cycle["risk_level"]) == ("stable", "medium")
+
+
+def test_weekend_trend_dates_daily_checks_by_collection_time():
+    checked = [
+        {**_report("4.90", 20), "observed_at": f"2026-10-{day}T11:00:00Z", "observation_kind": "daily_check"}
+        for day in (27, 28)
+    ]
+    cycle = analyze_weekend_cycle([_report("5.30", 24), _report("5.30", 25), *checked])
+    assert cycle["trend"] == "falling"
+
+
+def test_weekday_follows_los_angeles_instead_of_utc():
+    # 02:00 UTC on Thursday is still Wednesday evening in Los Angeles.
+    cycle = analyze_weekend_cycle([], now=datetime(2026, 10, 29, 2, 0, tzinfo=UTC))
+    assert (cycle["day_of_week"], cycle["is_pre_weekend"]) == ("Wednesday", False)

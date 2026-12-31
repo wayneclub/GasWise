@@ -83,6 +83,10 @@ panel builds this text in the user's language from structured fields:
 | Percentile caption | `price_band.percentile`, rounded; when absent, the advice says there is too little data |
 | Weekend warning, shown only when `pre_weekend_hike_risk` is true | `weekend_cycle.trend` (`rising`, otherwise stable) and `weekend_cycle.day_of_week` (English weekday name, localized by the panel) |
 
+The band ranks the latest observation, by chart time, among observations with the
+same source, station, payment basis and purchase condition. This is the series the
+panel opens on; choosing another series does not change the band.
+
 `price_band.advice` and `weekend_cycle.message` are Traditional Chinese only. They
 remain for API compatibility, and clients must not display them.
 
