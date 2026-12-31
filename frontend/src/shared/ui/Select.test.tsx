@@ -141,3 +141,12 @@ it('does not reopen an old popup when a disabled control becomes available again
   rerender(<Select {...props} />)
   expect(screen.getByRole('button', { name: 'Language English' })).toHaveAttribute('aria-expanded', 'false')
 })
+
+it('opens inside a dialog, because a modal covers everything outside it', () => {
+  const onChange = vi.fn()
+  render(<dialog open><Select label="Language" value="en" options={options} onChange={onChange} /></dialog>)
+  fireEvent.click(screen.getByRole('button', { name: 'Language English' }))
+  expect(screen.getByRole('dialog')).toContainElement(screen.getByRole('listbox'))
+  fireEvent.click(screen.getByRole('option', { name: '日本語' }))
+  expect(onChange).toHaveBeenCalledWith('ja')
+})

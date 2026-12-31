@@ -31,7 +31,8 @@ export type SelectProps<T extends string> = {
 
 const focusRing = 'outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface'
 
-/** Single-choice listbox: portal avoids clipping, viewport-aware placement works on touch and desktop. */
+/** Single-choice listbox: portal avoids clipping, viewport-aware placement works on touch and desktop.
+ * Inside a dialog the portal stays in it: a modal covers and disables the rest of the page. */
 export function Select<T extends string>({ label, value, options, onChange, disabled = false, iconOnly = false,
   triggerIcon, align = 'start', panelWidth = 288, className = '', triggerClassName = '', panelClassName = '',
   optionClassName = '', renderValue, renderOption }: SelectProps<T>) {
@@ -187,6 +188,6 @@ export function Select<T extends string>({ label, value, options, onChange, disa
         </>}
         <CheckIcon size={18} aria-hidden="true" className={`ml-auto shrink-0 text-accent ${option.value === value ? '' : 'invisible'}`} />
       </button>)}
-    </div>, document.body) : null}
+    </div>, trigger.current?.closest('dialog') ?? document.body) : null}
   </div>
 }
