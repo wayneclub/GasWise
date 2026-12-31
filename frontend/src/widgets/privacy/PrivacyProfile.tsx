@@ -99,6 +99,7 @@ export function PrivacyProfile({ prefs, replace }: { prefs: Prefs; replace: (pre
             <Field label={t('privacy.passphrase')} hint={t('privacy.passphraseHint')}>
               <TextInput
                 type="password"
+                aria-label={t('privacy.passphrase')}
                 autoComplete="new-password"
                 minLength={8}
                 value={passphrase}

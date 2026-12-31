@@ -172,16 +172,18 @@ export function LifeZones({ prefs, onSelect }: { prefs: Prefs; onSelect?: (zone:
         {/* Add Zone Controls */}
         {addingKind ? (
           <div className="rounded-control border border-line bg-sunken p-4 flex flex-col gap-3">
-            <h4 className="text-xs font-semibold text-ink">
+            <h3 className="text-xs font-semibold text-ink">
               {addingKind === 'home' ? t('lifezones.home') : addingKind === 'work' ? t('lifezones.work') : t('lifezones.custom')}
-            </h4>
+            </h3>
             <div className="grid gap-2 sm:grid-cols-2">
               <TextInput
+                aria-label={t(`lifezones.${addingKind}`)}
                 value={nameText}
                 placeholder={addingKind === 'home' ? '🏠 住家 (如 90015)' : addingKind === 'work' ? '💼 公司 (如 90007)' : '自訂名稱'}
                 onChange={(e) => setNameText(e.target.value)}
               />
               <TextInput
+                aria-label={t('lifezones.inputPlaceholder')}
                 value={queryText}
                 placeholder={t('lifezones.inputPlaceholder')}
                 onChange={(e) => setQueryText(e.target.value)}

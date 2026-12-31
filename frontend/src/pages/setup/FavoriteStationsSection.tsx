@@ -96,6 +96,7 @@ export function FavoriteStationsSection({ navApp = 'google' }: { navApp?: NavApp
                         <TextInput
                           value={noteInput}
                           onChange={(e) => setNoteInput(e.target.value)}
+                          aria-label={t('favorites.notes')}
                           placeholder={t('favorites.notesPlaceholder')}
                           className="text-xs"
                           autoFocus

@@ -25,10 +25,10 @@ export function MyPage({
   const { favorites, remove, updateNotes } = useFavorites()
 
   return (
-    <main
-      aria-label={t('favorites.myTitle')}
+    <div
       className="mx-auto w-full max-w-md px-4 pb-20 pt-6 sm:max-w-2xl sm:px-6 lg:max-w-5xl"
     >
+      <h1 className="sr-only">{t('nav.my')}</h1>
       {/* 1. Vehicle Garage Command Hub */}
       <div className="mb-8">
         <GarageSection prefs={prefs} update={update} />
@@ -153,6 +153,6 @@ export function MyPage({
           <PrivacyProfile prefs={prefs} replace={replace} />
         </div>
       ) : null}
-    </main>
+    </div>
   )
 }

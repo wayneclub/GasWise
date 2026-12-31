@@ -11,6 +11,11 @@ it('moves a preferred brand into the excluded list without conflicting choices',
   expect(update).toHaveBeenCalledWith({ excludedBrands: ['Shell'], preferredBrands: [] })
 })
 
+it('names both search fields', () => {
+  render(<I18nProvider locale="en"><StationPreferences prefs={DEFAULT_PREFS} update={vi.fn()} /></I18nProvider>)
+  expect(screen.getAllByRole('searchbox').map(field => field.getAttribute('aria-label'))).toEqual(['Search brands', 'Search station name, brand or address'])
+})
+
 it('restores defaults and rejects invalid saved lists', () => {
   expect(normalizePrefs({ excludedBrands: 'Shell', preferredBrands: [null, ' Shell ', 'Shell'] })).toMatchObject({ excludedBrands: [], preferredBrands: ['Shell'], excludedStations: [] })
 })

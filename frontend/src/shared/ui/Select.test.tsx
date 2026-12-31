@@ -25,10 +25,15 @@ it('renders a compact accessible trigger without a native select; choosing close
   expect(trigger).toHaveFocus()
 })
 
+it('includes the visible value in the name of a full-width trigger', () => {
+  render(<Select label="Search radius" value="5" options={[{ value: '5', label: '5 mi' }]} onChange={vi.fn()} />)
+  expect(screen.getByRole('button', { name: 'Search radius 5 mi' })).not.toHaveAccessibleDescription()
+})
+
 it('supports arrows, Home/End and Escape, skipping disabled options', () => {
   const onChange = vi.fn()
   render(<Select label="Language" value="en" options={options} onChange={onChange} />)
-  const trigger = screen.getByRole('button', { name: 'Language' })
+  const trigger = screen.getByRole('button', { name: 'Language English' })
   fireEvent.keyDown(trigger, { key: 'ArrowDown' })
   const list = screen.getByRole('listbox')
   fireEvent.keyDown(list, { key: 'ArrowDown' })
@@ -46,7 +51,7 @@ it('supports arrows, Home/End and Escape, skipping disabled options', () => {
 it.each(['Enter', ' '])('confirms the focused option with %j and returns focus', key => {
   const onChange = vi.fn()
   render(<Select label="Language" value="en" options={options} onChange={onChange} />)
-  const trigger = screen.getByRole('button', { name: 'Language' })
+  const trigger = screen.getByRole('button', { name: 'Language English' })
   fireEvent.click(trigger)
   fireEvent.keyDown(screen.getByRole('listbox'), { key: 'End' })
   fireEvent.keyDown(screen.getByRole('option', { name: '日本語' }), { key })
@@ -58,7 +63,7 @@ it.each(['Enter', ' '])('confirms the focused option with %j and returns focus',
 it('dismisses outside, on Tab, and when focus leaves without changing the value', () => {
   const onChange = vi.fn()
   render(<><Select label="Language" value="en" options={options} onChange={onChange} /><button>Next</button></>)
-  const trigger = screen.getByRole('button', { name: 'Language' })
+  const trigger = screen.getByRole('button', { name: 'Language English' })
   fireEvent.click(trigger)
   fireEvent.pointerDown(document.body)
   expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
@@ -77,19 +82,19 @@ it('clamps the popup to a narrow viewport and flips above a trigger near the bot
   vi.stubGlobal('innerHeight', 800)
   const scrollHeight = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(360)
   render(<Select label="Language" value="en" options={options} onChange={vi.fn()} panelWidth={400} align="end" />)
-  fireEvent.click(screen.getByRole('button', { name: 'Language' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Language English' }))
   expect(screen.getByRole('listbox')).toHaveStyle({ left: '12px', width: '296px', bottom: '88px', maxHeight: '360px' })
   scrollHeight.mockRestore(); vi.restoreAllMocks(); vi.unstubAllGlobals()
 })
 
 it('supports custom value and option rendering, classes and disabled triggers', () => {
   const { rerender } = render(<Select label="Choice" value="en" options={options} onChange={vi.fn()} disabled />)
-  expect(screen.getByRole('button', { name: 'Choice' })).toBeDisabled()
-  fireEvent.click(screen.getByRole('button', { name: 'Choice' }))
+  expect(screen.getByRole('button', { name: /^Choice/ })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: /^Choice/ }))
   expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   rerender(<Select label="Choice" value="en" options={options} onChange={vi.fn()} panelClassName="custom-panel" optionClassName="custom-option" renderValue={option => `Value: ${option.label}`} renderOption={option => `Choose ${option.label}`} />)
-  expect(screen.getByRole('button', { name: 'Choice' })).toHaveTextContent('Value: English')
-  fireEvent.click(screen.getByRole('button', { name: 'Choice' }))
+  expect(screen.getByRole('button', { name: /^Choice/ })).toHaveTextContent('Value: English')
+  fireEvent.click(screen.getByRole('button', { name: /^Choice/ }))
   expect(screen.getByRole('listbox')).toHaveClass('custom-panel')
   expect(screen.getByRole('option', { name: 'English' })).toHaveClass('custom-option')
   expect(screen.getByRole('option', { name: 'English' })).toHaveTextContent('Choose English')
@@ -102,16 +107,16 @@ it('waits until the positioned popup is visible before focusing the selected opt
     originalFocus.call(this, options)
   })
   render(<Select label="Language" value="en" options={options} onChange={vi.fn()} />)
-  fireEvent.click(screen.getByRole('button', { name: 'Language' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Language English' }))
   expect(screen.getByRole('option', { name: 'English' })).toHaveFocus()
   focus.mockRestore()
 })
 
 it('supports typeahead and unique IDs for independently reused instances', () => {
   render(<><Select label="First" value="ja" options={options} onChange={vi.fn()} /><Select label="Second" value="en" options={options} onChange={vi.fn()} /></>)
-  const first = screen.getByRole('button', { name: 'First' })
-  const second = screen.getByRole('button', { name: 'Second' })
-  expect(first.getAttribute('aria-describedby')).not.toBe(second.getAttribute('aria-describedby'))
+  const first = screen.getByRole('button', { name: /^First/ })
+  const second = screen.getByRole('button', { name: /^Second/ })
+  expect(first.getAttribute('aria-labelledby')).not.toBe(second.getAttribute('aria-labelledby'))
   fireEvent.click(first)
   fireEvent.keyDown(screen.getByRole('listbox'), { key: 'e' })
   expect(screen.getByRole('option', { name: 'English' })).toHaveFocus()
@@ -123,16 +128,16 @@ it('supports typeahead and unique IDs for independently reused instances', () =>
 
 it('focuses a selected empty-string value, which is a valid reusable option', () => {
   render(<Select label="Filter" value="" options={[{ value: '', label: 'All stations' }, ...options]} onChange={vi.fn()} />)
-  fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+  fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
   expect(screen.getByRole('option', { name: 'All stations' })).toHaveFocus()
 })
 
 it('does not reopen an old popup when a disabled control becomes available again', () => {
   const props = { label: 'Language', value: 'en', options, onChange: vi.fn() }
   const { rerender } = render(<Select {...props} />)
-  fireEvent.click(screen.getByRole('button', { name: 'Language' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Language English' }))
   rerender(<Select {...props} disabled />)
   expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   rerender(<Select {...props} />)
-  expect(screen.getByRole('button', { name: 'Language' })).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.getByRole('button', { name: 'Language English' })).toHaveAttribute('aria-expanded', 'false')
 })

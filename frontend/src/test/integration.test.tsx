@@ -27,7 +27,7 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); localStorage.clear() })
 const english = (component: React.ReactNode) => <I18nProvider locale="en">{component}</I18nProvider>
 function chooseLanguage(label: string, option: string) {
-  fireEvent.click(screen.getByRole('button', { name: label }))
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${label}`) }))
   fireEvent.click(screen.getByRole('option', { name: option }))
 }
 
@@ -45,22 +45,39 @@ it('saves cashback and reranks held prices without a new search', async () => {
   expect(screen.getByRole('spinbutton', { name: 'Card cashback' })).toBeDisabled()
 })
 
+it('keeps one main landmark and one level-one heading on every screen', async () => {
+  vi.spyOn(globalThis, 'fetch').mockImplementation(() => response(fixture))
+  render(<App />)
+  await screen.findByRole('heading', { name: 'Chevron', level: 2 })
+  const expectOutline = async (heading: string) => {
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(heading)
+    expect(within(screen.getByRole('main')).getByRole('heading', { level: 1 })).toBeInTheDocument()
+  }
+  await expectOutline('Your next fuel stop')
+  fireEvent.click(screen.getByRole('tab', { name: 'Car parts' }))
+  await expectOutline('Find the right fit for your car')
+  fireEvent.click(screen.getByRole('tab', { name: 'My Space' }))
+  await expectOutline('My Space')
+  fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+  await expectOutline('Settings')
+})
+
 it('persists a radius selected through the shared custom listbox', async () => {
   vi.spyOn(globalThis, 'fetch').mockImplementation(() => response(fixture))
   render(<App />)
   await screen.findByRole('heading', { name: 'Chevron', level: 2 })
   fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Search radius' }))
+  fireEvent.click(screen.getByRole('button', { name: /^Search radius/ }))
   fireEvent.click(screen.getByRole('option', { name: '10 mi' }))
   await waitFor(() => expect(JSON.parse(localStorage.getItem('gaswise.prefs.v1')!).searchRadiusMiles).toBe(10))
-  expect(screen.getByRole('button', { name: 'Search radius' })).toHaveAccessibleDescription('10 mi')
+  expect(screen.getByRole('button', { name: 'Search radius 10 mi' })).toBeInTheDocument()
   expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
 })
 
 it('changes the custom state selector without losing the private plate draft', () => {
   const onChange = vi.fn()
   render(english(<IdentityFields identity={{ kind: 'plate', value: { state: 'CA', plate: 'SAMPLE' } }} onChange={onChange} />))
-  fireEvent.click(screen.getByRole('button', { name: 'US state' }))
+  fireEvent.click(screen.getByRole('button', { name: /^US state/ }))
   fireEvent.click(screen.getByRole('option', { name: 'TX' }))
   expect(onChange).toHaveBeenCalledExactlyOnceWith({ kind: 'plate', value: { state: 'TX', plate: 'SAMPLE' } })
   expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
@@ -72,7 +89,7 @@ it('follows browser language until a manual choice, persists it, and can return 
   vi.spyOn(navigator, 'languages', 'get').mockImplementation(() => languages)
   const app = render(<App />)
   expect(document.documentElement.lang).toBe('zh-CN')
-  expect(screen.getByRole('button', { name: '语言' })).toHaveAccessibleDescription('跟随浏览器语言')
+  expect(screen.getByRole('button', { name: '语言 跟随浏览器语言' })).toBeInTheDocument()
   languages = ['es-MX']
   fireEvent(window, new Event('languagechange'))
   expect(document.documentElement.lang).toBe('es')
@@ -83,7 +100,7 @@ it('follows browser language until a manual choice, persists it, and can return 
   app.unmount()
   render(<App />)
   expect(document.documentElement.lang).toBe('zh-CN')
-  expect(screen.getByRole('button', { name: '语言' })).toHaveAccessibleDescription('简体中文')
+  expect(screen.getByRole('button', { name: '语言 简体中文' })).toBeInTheDocument()
   chooseLanguage('语言', '跟随浏览器语言')
   expect(document.documentElement.lang).toBe('en')
   expect(JSON.parse(localStorage.getItem('gaswise.prefs.v1')!).locale).toBeNull()
@@ -98,14 +115,14 @@ it.each([
   const app = render(<App />)
   expect(document.documentElement.lang).toBe(locale)
   expect(screen.getByRole('heading', { name: title })).toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: label }))
+  fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${label}`) }))
   expect(screen.getByRole('option', { name: '日本語' })).toBeInTheDocument()
   expect(screen.getByRole('option', { name: '한국어' })).toBeInTheDocument()
   fireEvent.click(screen.getByRole('option', { name: selected === 'ko' ? '한국어' : '日本語' }))
   app.unmount()
   render(<App />)
   expect(document.documentElement.lang).toBe(selected)
-  expect(screen.getByRole('button', { name: selectedLabel })).toHaveAccessibleDescription(selected === 'ko' ? '한국어' : '日本語')
+  expect(screen.getByRole('button', { name: `${selectedLabel} ${selected === 'ko' ? '한국어' : '日本語'}` })).toBeInTheDocument()
 })
 
 describe('service integration', () => {
@@ -334,7 +351,7 @@ it('does not let a late GPS response replace the manually chosen location', asyn
   const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation((url) => response(String(url).includes('locations/resolve') ? { candidates: [{ id: 'zip', label: 'Chosen ZIP', location: { lat: 34.04, lng: -118.27 } }] } : fixture))
   render(<App />)
   await waitFor(() => expect(finishGPS).toBeDefined())
-  fireEvent.click(screen.getByRole('button', { name: 'Search location' }))
+  fireEvent.click(screen.getByRole('button', { name: /^Search location:/ }))
   fireEvent.change(screen.getByRole('textbox', { name: 'Address, city or US ZIP code' }), { target: { value: '90015' } })
   fireEvent.click(screen.getByRole('button', { name: 'Find' }))
   await screen.findByRole('heading', { name: 'Chevron', level: 2 })
@@ -361,7 +378,7 @@ it('keeps the selected address and fuel result when GPS fails', async () => {
   vi.spyOn(globalThis, 'fetch').mockImplementation((url) => response(String(url).includes('locations/resolve') ? { candidates: [{ id: 'zip', label: 'Chosen ZIP', location: { lat: 34.04, lng: -118.27 } }] } : fixture))
   render(<App />)
   await screen.findByRole('heading', { name: 'Chevron', level: 2 })
-  fireEvent.click(screen.getByRole('button', { name: 'Search location' }))
+  fireEvent.click(screen.getByRole('button', { name: /^Search location:/ }))
   fireEvent.change(screen.getByRole('textbox', { name: 'Address, city or US ZIP code' }), { target: { value: '90015' } })
   fireEvent.click(screen.getByRole('button', { name: 'Find' }))
   await screen.findByRole('heading', { name: 'Chevron', level: 2 })

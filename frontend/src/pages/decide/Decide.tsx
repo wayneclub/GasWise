@@ -101,8 +101,7 @@ export function Decide({
       {!session.origin && !session.offline ? <div className="experience-intro pt-7 pb-2">
         <span className="mb-3 grid size-12 place-items-center rounded-2xl bg-accent-soft text-accent"><GasPumpIcon size={26} weight="duotone" /></span>
         <h1 className="text-3xl font-semibold tracking-tight">{t('experience.locationTitle')}</h1>
-      </div> : null}
-      {hero ? <h1 className="sr-only">{t('experience.ready')}</h1> : null}
+      </div> : <h1 className="sr-only">{t(hero ? 'experience.ready' : 'nav.fuel')}</h1>}
       <SearchContext
         prefs={prefs}
         label={session.originLabel}

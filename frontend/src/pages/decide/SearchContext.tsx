@@ -49,10 +49,10 @@ export function SearchContext({
         <button
           type="button"
           onClick={onChange}
-          aria-label={t('location.change')}
           className="flex min-h-10 min-w-0 flex-1 items-center gap-2 text-left text-sm font-medium"
         >
           <MapPinIcon size={18} className="shrink-0 text-accent" />
+          <span className="sr-only">{t('location.change')}:</span>
           <span className="truncate">
             {source === 'device' ? t('context.device') : label ?? t('context.noLocation')}
           </span>

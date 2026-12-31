@@ -552,6 +552,7 @@ export function FavoriteStationsOverview({
                       <TextInput
                         value={noteDraft}
                         onChange={(e) => setNoteDraft(e.target.value)}
+                        aria-label={t('favorites.notes')}
                         placeholder={t('favorites.notesPlaceholder')}
                         className="text-xs"
                         autoFocus

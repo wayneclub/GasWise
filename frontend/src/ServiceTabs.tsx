@@ -79,6 +79,7 @@ export function ServiceTabs({ prefs, update, replace }: { prefs: Prefs; update: 
         <button type="button" onClick={() => setSettingsView('all')} aria-label={t('decide.settings')} className="grid size-11 shrink-0 place-items-center rounded-control text-muted hover:bg-sunken hover:text-ink"><GearSixIcon size={20} /></button>
       </div>
     </header>
+    <main aria-label={settingsOpen ? t('decide.settings') : undefined}>
     <div role="tabpanel" id="panel-fuel" aria-labelledby="tab-fuel" hidden={settingsOpen || tab !== 'fuel'}>
       <AsyncPanel>
         <Decide active={!settingsOpen && tab === 'fuel'} prefs={prefs} update={update} onSettings={() => setSettingsView('all')} onEditCar={handleNavigateToGarage} />
@@ -106,7 +107,7 @@ export function ServiceTabs({ prefs, update, replace }: { prefs: Prefs; update: 
       </AsyncPanel>
     </div>
     {settingsOpen ? (
-      <main aria-label={t('decide.settings')} className="mx-auto max-w-5xl px-4 py-6 sm:py-8 lg:py-10">
+      <div className="mx-auto max-w-5xl px-4 py-6 sm:py-8 lg:py-10">
         <div className="mb-6 flex items-center justify-between border-b border-line pb-5">
           <div className="flex flex-col gap-0.5">
             <h1 className="text-2xl font-semibold tracking-tight text-ink">{t('decide.settings')}</h1>
@@ -120,8 +121,9 @@ export function ServiceTabs({ prefs, update, replace }: { prefs: Prefs; update: 
           </button>
         </div>
         <AsyncPanel><PreferencesForm prefs={prefs} update={update} replace={replace} advanced /></AsyncPanel>
-      </main>
+      </div>
     ) : null}
+    </main>
     {toast ? (
       <div
         role="status"

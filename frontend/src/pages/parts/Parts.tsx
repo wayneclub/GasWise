@@ -107,7 +107,7 @@ export function Parts({
     : ''
 
   return (
-    <main className="mx-auto w-full max-w-2xl px-4 pb-12 pt-6">
+    <div className="mx-auto w-full max-w-2xl px-4 pb-12 pt-6">
       <h1 className="text-2xl font-semibold tracking-tight">{t('parts.title')}</h1>
       {identity ? (
         <p className="mt-2 text-sm leading-relaxed text-muted">
@@ -376,6 +376,6 @@ export function Parts({
           ) : null}
         </>
       )}
-    </main>
+    </div>
   )
 }

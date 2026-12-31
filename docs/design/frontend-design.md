@@ -32,6 +32,17 @@ disables blur, reduced motion removes transitions, and forced colors keeps an
 explicit selected-tab outline. Do not animate blur or add decorative refraction
 filters to data-heavy lists.
 
+## Accessibility
+
+- The app shell owns the single `main` landmark; pages render inside it. Each
+  visible screen has one `h1`, visually hidden where the layout has no title.
+- A control's accessible name contains its visible text, so a full-width
+  `Select` is named by its label and value. Icon-only triggers use the label.
+- Every input has a label or `aria-label`; a placeholder or `Field` caption is
+  not a label.
+- `muted` and `faint` text must keep a 4.5:1 contrast on `sunken`, the darkest
+  text background.
+
 ## Validation
 
 Use the frontend build, lint and existing tests, then inspect actual browser

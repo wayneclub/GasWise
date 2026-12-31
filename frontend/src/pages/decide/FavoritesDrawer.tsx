@@ -71,6 +71,7 @@ function FavoriteItem({
             <TextInput
               value={notesText}
               onChange={(e) => setNotesText(e.target.value)}
+              aria-label={t('favorites.notes')}
               placeholder={t('favorites.notesPlaceholder')}
               className="text-xs"
               autoFocus

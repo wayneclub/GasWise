@@ -126,9 +126,11 @@ export function Select<T extends string>({ label, value, options, onChange, disa
   }, [expanded])
 
   return <div className={className}>
-    <button ref={trigger} type="button" aria-label={label} title={label} disabled={disabled}
+    {/* A visible value must be part of the name, so voice control can target what the user sees. */}
+    <button ref={trigger} type="button" id={`${id}-trigger`} aria-label={label} disabled={disabled}
+      aria-labelledby={iconOnly ? undefined : `${id}-trigger ${id}-value`} title={iconOnly ? label : undefined}
       aria-haspopup="listbox" aria-expanded={expanded} aria-controls={expanded ? id : undefined}
-      aria-describedby={selected ? `${id}-value` : undefined}
+      aria-describedby={iconOnly && selected ? `${id}-value` : undefined}
       className={`inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-control text-sm text-ink transition hover:bg-sunken disabled:opacity-50 ${focusRing} ${iconOnly ? 'size-11' : 'w-full border border-line bg-surface px-3 py-2 text-left'} ${triggerClassName}`}
       onClick={() => setOpen(!expanded)}
       onKeyDown={event => {

@@ -12,7 +12,7 @@ it('loads only on expansion and keeps payment and membership series separate', a
   show()
   expect(fetch).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: /Price history/ }))
-  fireEvent.click(await screen.findByRole('button', { name: 'Source / payment / conditions' }))
+  fireEvent.click(await screen.findByRole('button', { name: /^Source \/ payment \/ conditions/ }))
   expect(screen.getAllByRole('option')).toHaveLength(3)
   expect(screen.getByText('+$0.10')).toBeInTheDocument()
   expect(screen.queryByText('$4.999')).not.toBeInTheDocument()
